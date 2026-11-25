@@ -508,9 +508,9 @@ export class SettingsSelectorComponent extends Container {
 			{
 				id: "transport",
 				label: "Transport",
-				description: "Preferred transport for providers that support multiple transports",
+				description: "HTTP SSE is the only supported transport",
 				currentValue: config.transport,
-				values: ["sse", "websocket", "websocket-cached", "auto"],
+				values: ["sse"],
 			},
 			{
 				id: "share-destination",

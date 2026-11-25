@@ -1246,6 +1246,8 @@ const response = await models.complete(model, context, {
 
 The callback is supported by `stream`, `complete`, `streamSimple`, and `completeSimple`.
 
+The OpenAI Responses, Azure OpenAI Responses, and OpenAI Codex Responses adapters append JSONL traces to `pi-response-api.jsonl` in the current working directory by default. Set `PI_RESPONSE_API_TRACE_FILE` to use another path. Lines have `event: "http_request"`, `event: "http_response"`, or `event: "sse_event"`; SSE lines include the provider `type`, the parsed event in `data`, and a `toolCall` view for function and custom tool calls. Request lines include the normalized payload. Headers are not logged, so credentials are not included. Set `PI_RESPONSE_API_TRACE=0` to disable tracing. Payloads and event data can contain conversation and tool content.
+
 ### Observing Provider Stream Events
 
 Use `onProviderStreamEvent` to inspect provider-specific fields that Pi does not include in `AssistantMessage`. The callback receives the parsed event available to the adapter before Pi normalizes it. Treat the event as read-only because mutations can affect normalization. This is not guaranteed to be the original HTTP bytes or SSE frame.

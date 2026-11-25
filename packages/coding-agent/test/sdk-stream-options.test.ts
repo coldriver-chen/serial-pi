@@ -227,6 +227,12 @@ describe("createAgentSession stream options", () => {
 		expect(options?.timeoutMs).toBe(1234);
 	});
 
+	it("forces HTTP SSE even when the settings request WebSocket", async () => {
+		const options = await captureStreamOptions("openai-codex-responses", { transport: "websocket-cached" });
+
+		expect(options?.transport).toBe("sse");
+	});
+
 	it("defaults timeoutMs from httpIdleTimeoutMs for all providers", async () => {
 		const options = await captureStreamOptions("openai-completions", { httpIdleTimeoutMs: 1234 });
 

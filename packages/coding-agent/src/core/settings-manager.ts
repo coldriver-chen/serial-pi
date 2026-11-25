@@ -808,7 +808,8 @@ export class SettingsManager {
 	}
 
 	getTransport(): TransportSetting {
-		return this.settings.transport ?? SETTINGS_DEFAULTS.transport;
+		// This build accepts only HTTP SSE Responses requests.
+		return "sse";
 	}
 
 	setTransport(transport: TransportSetting): void {

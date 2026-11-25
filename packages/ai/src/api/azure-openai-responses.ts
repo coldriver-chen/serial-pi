@@ -17,6 +17,7 @@ import {
 	getResponsesToolSupport,
 	processResponsesStream,
 } from "./openai-responses-shared.ts";
+import { traceResponsesApiRequest, traceResponsesApiResponse } from "./responses-api-trace.ts";
 import { buildBaseOptions, resolveSamplingParams } from "./simple-options.ts";
 
 const AZURE_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode", "azure"]);
@@ -89,18 +90,32 @@ export const stream: StreamFunction<"azure-openai-responses", AzureOpenAIRespons
 				maxRetries: 0,
 			};
 			const { data: openaiStream, response } = await retryProviderRequest(
-				() => client.responses.create(params, requestOptions).withResponse(),
+				() => {
+					traceResponsesApiRequest(model, options?.env, {
+						method: "POST",
+						transport: "http-sse",
+						url: `${resolveAzureConfig(model, options).baseUrl.replace(/\/+$/, "")}/responses`,
+						body: params,
+					});
+					return client.responses.create(params, requestOptions).withResponse();
+				},
 				{
 					maxRetries: options?.maxRetries,
 					maxRetryDelayMs: options?.maxRetryDelayMs,
 					signal: options?.signal,
 				},
 			);
+			traceResponsesApiResponse(model, options?.env, {
+				status: response.status,
+				contentType: response.headers.get("content-type"),
+			});
 			await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 			stream.push({ type: "start", partial: output });
 
 			await processResponsesStream(openaiStream, output, stream, model, {
 				onProviderStreamEvent: options?.onProviderStreamEvent,
+				traceEnv: options?.env,
+				traceTransport: "http-sse",
 				grammarToolInputProperties,
 			});
 

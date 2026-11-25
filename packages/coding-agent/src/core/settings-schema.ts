@@ -223,7 +223,10 @@ export const SettingsSchema = Type.Object(
 		transport: Type.Optional(
 			Type.Union(
 				[Type.Literal("auto"), Type.Literal("sse"), Type.Literal("websocket"), Type.Literal("websocket-cached")],
-				{ default: SETTINGS_DEFAULTS.transport },
+				{
+					description: "Legacy transport preference. This build always uses sse.",
+					default: SETTINGS_DEFAULTS.transport,
+				},
 			),
 		),
 		sessionShareDestination: Type.Optional(

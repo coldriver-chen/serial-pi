@@ -21,6 +21,7 @@ import type {
 	AssistantMessage,
 	ImageContent,
 	Model,
+	ProviderEnv,
 	StopReason,
 	StreamOptions,
 	SystemMessage,
@@ -48,6 +49,7 @@ import {
 	resolveGrammarConstrainedSampling,
 	resolveJsonSchemaStrictSampling,
 } from "./constrained-sampling.ts";
+import { type ResponsesApiTraceTransport, traceResponsesApiStreamEvent } from "./responses-api-trace.ts";
 import { transformMessages } from "./transform-messages.ts";
 
 // =============================================================================
@@ -113,6 +115,8 @@ function convertToolResultOutput<TApi extends Api>(
 
 export interface OpenAIResponsesStreamOptions {
 	onProviderStreamEvent?: StreamOptions["onProviderStreamEvent"];
+	traceEnv?: ProviderEnv;
+	traceTransport?: ResponsesApiTraceTransport;
 	serviceTier?: ResponseCreateParamsStreaming["service_tier"];
 	grammarToolInputProperties?: ReadonlyMap<string, string>;
 	resolveServiceTier?: (
@@ -676,6 +680,9 @@ export async function processResponsesStream<TApi extends Api>(
 	};
 
 	for await (const event of openaiStream) {
+		if (options?.traceTransport) {
+			traceResponsesApiStreamEvent(model, event, options.traceTransport, options.traceEnv);
+		}
 		await options?.onProviderStreamEvent?.(event, model);
 		if (event.type === "response.created") {
 			output.responseId = event.response.id;
