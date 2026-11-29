@@ -89,6 +89,10 @@ These variables are read by Pi itself:
 | `PI_CACHE_RETENTION` | Set to `long` for extended provider prompt caching where supported |
 | `PI_RESPONSE_API_TRACE` | Set to `0` to disable default provider HTTP request and SSE JSONL traces; traces include tool calls |
 | `PI_RESPONSE_API_TRACE_FILE` | Override the trace path; default is `pi-response-api.jsonl` in the current working directory |
+| `PI_SERIAL_PORT` | Send all HTTP requests through this serial port. Defaults to `COM110` on Windows; set to `off` to disable. See [Serial HTTP Transport](serial-transport.md) |
+| `PI_SERIAL_BAUD` | Serial baud rate for the serial HTTP transport; default `921600` |
+| `PI_SERIAL_TIMEOUT_MS` | Serial peer response timeout; default `300000` |
+| `PI_NODE_BINARY` | Node.js executable used by the serial bridge when Pi runs as a Bun binary; default `node` |
 | `PI_SHARE_VIEWER_URL` | Override the base URL used by `/share` |
 | `PI_RADIUS_GATEWAY` | Override the Radius gateway origin used by `/bug` uploads |
 | `PI_CLEAR_ON_SHRINK` | Set to `1` to clear empty rows when rendered content shrinks; the `terminal.clearOnShrink` setting takes precedence. See [Settings](settings.md) |

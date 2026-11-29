@@ -429,6 +429,14 @@ export function getPackageDir(): string {
 	return findNodePackageDir(__dirname);
 }
 
+/** Get the Node serial bridge script shipped beside the CLI or package output. */
+export function getSerialHttpHelperPath(): string {
+	const packageDir = getPackageDir();
+	if (isBunBinary) return join(packageDir, "serial-http-helper.mjs");
+	const distPath = join(packageDir, "dist", "serial-http-helper.mjs");
+	return existsSync(distPath) ? distPath : join(packageDir, "assets", "serial-http-helper.mjs");
+}
+
 /**
  * Get path to built-in themes directory (shipped with package)
  * - For Bun binary: theme/ next to executable

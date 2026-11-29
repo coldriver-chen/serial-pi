@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added a framed serial HTTP transport for Windows, defaulting to `COM110`, with a MicroPython-compatible Python peer that performs provider network requests on `COM111`
 - Added `compat.supportsStrictMode` for `google-generative-ai` and `google-vertex` models in `models.json`, so Gemini 3+ models served under IDs without the version can use strict tools ([#12321](https://github.com/earendil-works/pi/issues/12321))
 
 ### Fixed

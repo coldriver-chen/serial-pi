@@ -15,6 +15,7 @@ const internalPackagePrefix = "@earendil-works/pi-";
 const internalPackageNames = new Set(["@earendil-works/chord"]);
 const installPackageName = "@earendil-works/pi-coding-agent-install";
 const allowedInstallScriptPackages = new Map([
+	["@serialport/bindings-cpp@13.0.0", "install runs node-gyp-build to select a shipped Node-API prebuild"],
 	["@google/genai@2.32.0", "preinstall is a no-op in the published package"],
 	["protobufjs@7.6.6", "postinstall only warns about protobufjs version scheme mismatches"],
 ]);
