@@ -92,15 +92,19 @@ sizes but is not unbounded streaming upload.
 
 ## MicroPython
 
-The framing, CRC, JSON, and byte handling in
-`examples/serial-http-proxy.py` use only portable Python features. For ESP32:
+`examples/serial-http-proxy-micropython.py` is the ESP32 peer. It uses UART0
+through `sys.stdin.buffer` and `sys.stdout.buffer`, which is the same byte
+stream as the standard REPL.
 
-1. Replace `SerialLink` with a `machine.UART` adapter that implements
-   `read_available()` and `write()`.
-2. Replace `urllib.request` in `open_http_response()` with
-   `urequests.request()`.
-3. Replace the CPython `urllib` imports with `urequests`.
-4. Keep the serial baud rate equal on Pi and the ESP32.
+One UART stream cannot be parsed by both the REPL and the proxy at the same
+time, so the example switches modes explicitly:
+
+1. Copy the example to the board as `main.py` and keep its baud rate equal to
+   `PI_SERIAL_BAUD` on Pi. The default is 115200.
+2. Boot starts in proxy mode.
+3. Send Ctrl-C while the proxy is idle to end proxy mode and return to the
+   standard REPL.
+4. Run `import main; main.main()` from the REPL to resume proxy mode.
 
 The peer handles one request at a time, matching MicroPython's smaller memory
 budget and avoiding the need for threads or asyncio.
