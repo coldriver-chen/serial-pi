@@ -18,7 +18,9 @@ const uint32_t SERIAL_TX_BUFFER_BYTES = 8192;
 const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;
 const int32_t HTTP_CONNECT_TIMEOUT_MS = 30000;
 const uint16_t HTTP_IDLE_TIMEOUT_MS = 60000;
+const uint32_t HTTP_BODY_IDLE_TIMEOUT_MS = 300000;
 const uint32_t REQUEST_TIMEOUT_MS = 300000;
+const size_t RESPONSE_READ_BUFFER_BYTES = 4096;
 
 static NetworkClientSecure tlsClient;
 
@@ -50,6 +52,7 @@ static const uint16_t CRC16_TABLE[16] = {
 };
 
 static uint8_t txFrameBuffer[TX_FRAME_CAPACITY];
+static uint8_t responseReadBuffer[RESPONSE_READ_BUFFER_BYTES];
 
 
 struct Frame {
@@ -844,6 +847,201 @@ class SerialFrameStream : public Stream {
 static SerialFrameStream responseStream;
 
 
+bool responseIsChunked(HTTPClient &http) {
+  for (int i = 0; i < http.headers(); i++) {
+    if (http.headerName(i).equalsIgnoreCase("Transfer-Encoding")) {
+      String value = http.header(i);
+      value.toLowerCase();
+      if (value.indexOf("chunked") >= 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+
+bool waitForNetworkData(NetworkClient *client, uint32_t &lastDataAt) {
+  while (true) {
+    const int available = client->available();
+    if (available > 0) {
+      return true;
+    }
+    if (available < 0 || !client->connected()) {
+      return false;
+    }
+    if (millis() - lastDataAt >= HTTP_BODY_IDLE_TIMEOUT_MS) {
+      return false;
+    }
+    delay(1);
+  }
+}
+
+
+bool readNetworkByte(NetworkClient *client, uint32_t &lastDataAt, uint8_t &value) {
+  if (!waitForNetworkData(client, lastDataAt)) {
+    return false;
+  }
+  const int readValue = client->read();
+  if (readValue < 0) {
+    return false;
+  }
+  value = static_cast<uint8_t>(readValue);
+  lastDataAt = millis();
+  return true;
+}
+
+
+int readNetworkBodyBlock(
+    NetworkClient *client,
+    uint32_t &lastDataAt,
+    size_t maximum,
+    size_t &expectedRemaining) {
+  if (!waitForNetworkData(client, lastDataAt)) {
+    return millis() - lastDataAt >= HTTP_BODY_IDLE_TIMEOUT_MS ? HTTPC_ERROR_READ_TIMEOUT
+                                                               : HTTPC_ERROR_CONNECTION_LOST;
+  }
+
+  const int available = client->available();
+  size_t count = min(static_cast<size_t>(available), maximum);
+  if (expectedRemaining != static_cast<size_t>(-1)) {
+    count = min(count, expectedRemaining);
+  }
+  if (count == 0) {
+    return 0;
+  }
+
+  const int received = client->read(responseReadBuffer, count);
+  if (received <= 0) {
+    return HTTPC_ERROR_CONNECTION_LOST;
+  }
+  lastDataAt = millis();
+  if (expectedRemaining != static_cast<size_t>(-1)) {
+    expectedRemaining -= static_cast<size_t>(received);
+  }
+  if (responseStream.write(responseReadBuffer, received) != static_cast<size_t>(received)) {
+    return HTTPC_ERROR_STREAM_WRITE;
+  }
+  return received;
+}
+
+
+bool readChunkLine(NetworkClient *client, uint32_t &lastDataAt, String &line) {
+  line = "";
+  while (line.length() < 256) {
+    uint8_t value = 0;
+    if (!readNetworkByte(client, lastDataAt, value)) {
+      return false;
+    }
+    if (value == '\n') {
+      if (line.endsWith("\r")) {
+        line.remove(line.length() - 1);
+      }
+      return true;
+    }
+    line += static_cast<char>(value);
+  }
+  return false;
+}
+
+
+int streamChunkedResponse(NetworkClient *client) {
+  uint32_t lastDataAt = millis();
+  int total = 0;
+
+  while (true) {
+    String chunkLine;
+    if (!readChunkLine(client, lastDataAt, chunkLine)) {
+      return millis() - lastDataAt >= HTTP_BODY_IDLE_TIMEOUT_MS ? HTTPC_ERROR_READ_TIMEOUT
+                                                                : HTTPC_ERROR_CONNECTION_LOST;
+    }
+
+    const int extension = chunkLine.indexOf(';');
+    if (extension >= 0) {
+      chunkLine.remove(extension);
+    }
+    chunkLine.trim();
+    if (chunkLine.length() == 0) {
+      return HTTPC_ERROR_READ_TIMEOUT;
+    }
+
+    char *end = nullptr;
+    const unsigned long chunkSize = strtoul(chunkLine.c_str(), &end, 16);
+    if (end == chunkLine.c_str() || *end != '\0') {
+      return HTTPC_ERROR_ENCODING;
+    }
+    if (chunkSize == 0) {
+      while (true) {
+        String trailer;
+        if (!readChunkLine(client, lastDataAt, trailer)) {
+          return HTTPC_ERROR_CONNECTION_LOST;
+        }
+        if (trailer.length() == 0) {
+          return total;
+        }
+      }
+    }
+
+    size_t remaining = chunkSize;
+    while (remaining > 0) {
+      const int result =
+          readNetworkBodyBlock(client, lastDataAt, min(remaining, RESPONSE_READ_BUFFER_BYTES), remaining);
+      if (result < 0) {
+        return result;
+      }
+      total += result;
+    }
+
+    uint8_t carriageReturn = 0;
+    uint8_t lineFeed = 0;
+    if (!readNetworkByte(client, lastDataAt, carriageReturn) ||
+        !readNetworkByte(client, lastDataAt, lineFeed) || carriageReturn != '\r' || lineFeed != '\n') {
+      return HTTPC_ERROR_ENCODING;
+    }
+  }
+}
+
+
+int streamIdentityResponse(NetworkClient *client, int contentLength) {
+  uint32_t lastDataAt = millis();
+  size_t remaining = contentLength >= 0 ? static_cast<size_t>(contentLength) : static_cast<size_t>(-1);
+  int total = 0;
+
+  while (remaining != 0) {
+    if (remaining == static_cast<size_t>(-1) && client->available() <= 0 && !client->connected()) {
+      return total;
+    }
+    const int result =
+        readNetworkBodyBlock(client, lastDataAt, RESPONSE_READ_BUFFER_BYTES, remaining);
+    if (result < 0) {
+      if (result == HTTPC_ERROR_CONNECTION_LOST && remaining == static_cast<size_t>(-1)) {
+        return total;
+      }
+      return result;
+    }
+    total += result;
+  }
+  return total;
+}
+
+
+int streamHttpResponse(HTTPClient &http, bool chunked) {
+  NetworkClient *client = http.getStreamPtr();
+  if (client == nullptr) {
+    return HTTPC_ERROR_NOT_CONNECTED;
+  }
+  return chunked ? streamChunkedResponse(client) : streamIdentityResponse(client, http.getSize());
+}
+
+
+String httpErrorText(int error) {
+  if (error == HTTPC_ERROR_READ_TIMEOUT) {
+    return F("HTTP response idle timeout");
+  }
+  return HTTPClient::errorToString(error);
+}
+
+
 bool handleRequest(uint16_t requestId, const Frame &headFrame) {
   String metadataText(reinterpret_cast<const char *>(headFrame.data.data()), headFrame.data.size());
 
@@ -876,7 +1074,7 @@ bool handleRequest(uint16_t requestId, const Frame &headFrame) {
   const int status = http.sendRequest(metadata.method.c_str(), payload, requestBody.size());
   requestBody.release();
   if (status < 0) {
-    sendError(requestId, HTTPClient::errorToString(status));
+    sendError(requestId, httpErrorText(status));
     http.end();
     return false;
   }
@@ -891,11 +1089,11 @@ bool handleRequest(uint16_t requestId, const Frame &headFrame) {
   responseStream.begin(requestId);
   int bodyResult = 0;
   if (metadata.method != "HEAD" && status != 204 && status != 304) {
-    bodyResult = http.writeToStream(&responseStream);
+    bodyResult = streamHttpResponse(http, responseIsChunked(http));
   }
 
   if (bodyResult < 0) {
-    sendError(requestId, HTTPClient::errorToString(bodyResult));
+    sendError(requestId, httpErrorText(bodyResult));
     http.end();
     return false;
   }
