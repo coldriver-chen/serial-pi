@@ -4,18 +4,19 @@
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <vector>
 
-
-const char WIFI_SSID[] = "chen6363";
-const char WIFI_PASSWORD[] = "13709426363";
 
 const uint32_t SERIAL_BAUD = 921600;
 const uint32_t SERIAL_RX_BUFFER_BYTES = 16384;
 const uint32_t SERIAL_TX_BUFFER_BYTES = 8192;
 
 const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;
+const size_t WIFI_SSID_MAX_BYTES = 32;
+const size_t WIFI_PASSWORD_MAX_BYTES = 64;
+const int WIFI_SCAN_RESULT_LIMIT = 64;
 const int32_t HTTP_CONNECT_TIMEOUT_MS = 30000;
 const uint16_t HTTP_IDLE_TIMEOUT_MS = 60000;
 const uint32_t HTTP_BODY_IDLE_TIMEOUT_MS = 300000;
@@ -23,6 +24,11 @@ const uint32_t REQUEST_TIMEOUT_MS = 300000;
 const size_t RESPONSE_READ_BUFFER_BYTES = 4096;
 
 static NetworkClientSecure tlsClient;
+static Preferences wifiPreferences;
+static String wifiSsid;
+static String wifiPassword;
+static bool wifiConfigured = false;
+static uint32_t wifiConnectionStartedAt = 0;
 
 
 // Protocol constants shared with packages/coding-agent/src/core/serial-protocol.ts.
@@ -348,6 +354,27 @@ bool sendError(uint16_t requestId, const String &message) {
 }
 
 
+bool sendControlResponse(uint16_t requestId, const String &body) {
+  const String head = F("{\"status\":200,\"statusText\":\"OK\",\"headers\":{\"Content-Type\":\"application/json\"}}");
+  if (!sendFrame(RESPONSE_HEAD, requestId, 0, reinterpret_cast<const uint8_t *>(head.c_str()), head.length())) {
+    return false;
+  }
+
+  uint32_t sequence = 0;
+  size_t offset = 0;
+  while (offset < body.length()) {
+    const size_t chunkSize = min(body.length() - offset, MAX_FRAME_DATA_BYTES);
+    if (!sendFrame(RESPONSE_DATA, requestId, sequence, reinterpret_cast<const uint8_t *>(body.c_str()) + offset,
+                   chunkSize)) {
+      return false;
+    }
+    sequence++;
+    offset += chunkSize;
+  }
+  return sendFrame(RESPONSE_END, requestId, sequence, nullptr, 0);
+}
+
+
 bool readNextFrame(Frame &out, uint32_t timeoutMs = REQUEST_TIMEOUT_MS) {
   const uint32_t startedAt = millis();
   while (millis() - startedAt < timeoutMs) {
@@ -382,24 +409,46 @@ bool readRequestFrame(Frame &out, uint16_t requestId, uint32_t timeoutMs = REQUE
 }
 
 
-void connectWifi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+void loadWifiCredentials() {
+  wifiPreferences.begin("pi_wifi", true);
+  wifiSsid = wifiPreferences.getString("ssid", "");
+  wifiPassword = wifiPreferences.getString("password", "");
+  wifiPreferences.end();
+  wifiConfigured = wifiSsid.length() > 0;
+}
 
-  const uint32_t startedAt = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - startedAt < WIFI_CONNECT_TIMEOUT_MS) {
-    delay(200);
-  }
 
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("Wi-Fi connection timeout");
+void saveWifiCredentials(const String &ssid, const String &password) {
+  wifiPreferences.begin("pi_wifi", false);
+  wifiPreferences.putString("ssid", ssid);
+  wifiPreferences.putString("password", password);
+  wifiPreferences.end();
+  wifiSsid = ssid;
+  wifiPassword = password;
+  wifiConfigured = true;
+}
+
+
+void startWifiConnection() {
+  if (!wifiConfigured) {
     return;
   }
+  WiFi.disconnect(false, false);
+  WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
+  wifiConnectionStartedAt = millis();
+}
 
-  WiFi.setSleep(false);
-  Serial.print("Wi-Fi connected: ");
-  Serial.println(WiFi.localIP());
+
+bool waitForWifiConnection() {
+  const uint32_t elapsed = millis() - wifiConnectionStartedAt;
+  if (elapsed >= WIFI_CONNECT_TIMEOUT_MS) {
+    return WiFi.status() == WL_CONNECTED;
+  }
+
+  while (WiFi.status() != WL_CONNECTED && millis() - wifiConnectionStartedAt < WIFI_CONNECT_TIMEOUT_MS) {
+    delay(100);
+  }
+  return WiFi.status() == WL_CONNECTED;
 }
 
 
@@ -407,9 +456,25 @@ bool ensureWifi() {
   if (WiFi.status() == WL_CONNECTED) {
     return true;
   }
+  if (!wifiConfigured) {
+    return false;
+  }
 
-  connectWifi();
-  return WiFi.status() == WL_CONNECTED;
+  if (wifiConnectionStartedAt == 0 || millis() - wifiConnectionStartedAt >= WIFI_CONNECT_TIMEOUT_MS) {
+    startWifiConnection();
+  }
+  return waitForWifiConnection();
+}
+
+
+bool connectWifi(const String &ssid, const String &password) {
+  saveWifiCredentials(ssid, password);
+  startWifiConnection();
+  const bool connected = waitForWifiConnection();
+  if (connected) {
+    WiFi.setSleep(false);
+  }
+  return connected;
 }
 
 
@@ -439,6 +504,79 @@ void appendJsonString(String &output, const String &value) {
     }
   }
   output += '"';
+}
+
+
+const char *wifiStatusText() {
+  switch (WiFi.status()) {
+    case WL_IDLE_STATUS: return "idle";
+    case WL_NO_SSID_AVAIL: return "no SSID available";
+    case WL_SCAN_COMPLETED: return "scan completed";
+    case WL_CONNECTED: return "connected";
+    case WL_CONNECT_FAILED: return "connection failed";
+    case WL_CONNECTION_LOST: return "connection lost";
+    case WL_DISCONNECTED: return "disconnected";
+    case WL_NO_SHIELD: return "unavailable";
+    default: return "unknown";
+  }
+}
+
+
+String buildWifiStatusJson() {
+  String result;
+  result.reserve(384);
+  result += F("{\"configured\":");
+  result += wifiConfigured ? F("true") : F("false");
+  result += F(",\"connected\":");
+  result += WiFi.status() == WL_CONNECTED ? F("true") : F("false");
+  result += F(",\"status\":");
+  appendJsonString(result, String(wifiStatusText()));
+
+  if (wifiConfigured) {
+    result += F(",\"ssid\":");
+    appendJsonString(result, wifiSsid);
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    result += F(",\"ip\":");
+    appendJsonString(result, WiFi.localIP().toString());
+    result += F(",\"rssi\":");
+    result += WiFi.RSSI();
+    result += F(",\"channel\":");
+    result += WiFi.channel();
+  }
+  result += '}';
+  return result;
+}
+
+
+String buildWifiScanJson() {
+  WiFi.mode(WIFI_STA);
+  const int networkCount = WiFi.scanNetworks();
+  const int includedCount = networkCount > 0 ? min(networkCount, WIFI_SCAN_RESULT_LIMIT) : 0;
+
+  String result;
+  result.reserve(256 + (includedCount * 96));
+  result += F("{\"networks\":[");
+  for (int i = 0; i < includedCount; i++) {
+    if (i > 0) {
+      result += ',';
+    }
+    result += F("{\"ssid\":");
+    appendJsonString(result, WiFi.SSID(i));
+    result += F(",\"rssi\":");
+    result += WiFi.RSSI(i);
+    result += F(",\"channel\":");
+    result += WiFi.channel(i);
+    result += F(",\"secure\":");
+    result += WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? F("false") : F("true");
+    result += '}';
+  }
+  result += F("],\"truncated\":");
+  result += networkCount > WIFI_SCAN_RESULT_LIMIT ? F("true") : F("false");
+  result += '}';
+
+  WiFi.scanDelete();
+  return result;
 }
 
 
@@ -791,6 +929,62 @@ bool parseRequestMetadata(const String &text, RequestMetadata &metadata) {
 }
 
 
+bool parseWifiCredentials(const String &text, String &ssid, String &password) {
+  size_t position = 0;
+  bool hasSsid = false;
+  bool hasPassword = false;
+
+  skipJsonWhitespace(text, position);
+  if (position >= text.length() || text[position++] != '{') {
+    return false;
+  }
+  skipJsonWhitespace(text, position);
+  if (position < text.length() && text[position] == '}') {
+    return false;
+  }
+
+  while (position < text.length()) {
+    String key;
+    if (!parseJsonString(text, position, key)) {
+      return false;
+    }
+    skipJsonWhitespace(text, position);
+    if (position >= text.length() || text[position++] != ':') {
+      return false;
+    }
+    skipJsonWhitespace(text, position);
+
+    bool parsed = false;
+    if (key == "ssid") {
+      parsed = parseJsonString(text, position, ssid);
+      hasSsid = parsed;
+    } else if (key == "password") {
+      parsed = parseJsonString(text, position, password);
+      hasPassword = parsed;
+    } else {
+      parsed = skipJsonValue(text, position);
+    }
+    if (!parsed) {
+      return false;
+    }
+
+    skipJsonWhitespace(text, position);
+    if (position < text.length() && text[position] == '}') {
+      position++;
+      break;
+    }
+    if (position >= text.length() || text[position++] != ',') {
+      return false;
+    }
+    skipJsonWhitespace(text, position);
+  }
+
+  skipJsonWhitespace(text, position);
+  return position == text.length() && hasSsid && hasPassword && ssid.length() > 0 &&
+         ssid.length() <= WIFI_SSID_MAX_BYTES && password.length() <= WIFI_PASSWORD_MAX_BYTES;
+}
+
+
 class SerialFrameStream : public Stream {
  public:
   void begin(uint16_t requestId) {
@@ -1042,6 +1236,56 @@ String httpErrorText(int error) {
 }
 
 
+bool handleWifiControlRequest(uint16_t requestId, const RequestMetadata &metadata) {
+  static const char WIFI_URL_PREFIX[] = "pi-serial://wifi/";
+  if (!metadata.url.startsWith(WIFI_URL_PREFIX)) {
+    return false;
+  }
+
+  const String command = metadata.url.substring(sizeof(WIFI_URL_PREFIX) - 1);
+  if (command == "status") {
+    if (metadata.method != "GET") {
+      sendError(requestId, F("Wi-Fi status requires GET"));
+      return true;
+    }
+    sendControlResponse(requestId, buildWifiStatusJson());
+    return true;
+  }
+
+  if (command == "scan") {
+    if (metadata.method != "GET") {
+      sendError(requestId, F("Wi-Fi scan requires GET"));
+      return true;
+    }
+    sendControlResponse(requestId, buildWifiScanJson());
+    return true;
+  }
+
+  if (command == "connect") {
+    if (metadata.method != "POST") {
+      sendError(requestId, F("Wi-Fi connect requires POST"));
+      return true;
+    }
+    String ssid;
+    String password;
+    const String body =
+        requestBody.size() > 0
+            ? String(reinterpret_cast<const char *>(requestBody.data()), requestBody.size())
+            : String();
+    if (!parseWifiCredentials(body, ssid, password)) {
+      sendError(requestId, F("invalid Wi-Fi credentials"));
+      return true;
+    }
+    connectWifi(ssid, password);
+    sendControlResponse(requestId, buildWifiStatusJson());
+    return true;
+  }
+
+  sendError(requestId, F("unknown Wi-Fi command"));
+  return true;
+}
+
+
 bool handleRequest(uint16_t requestId, const Frame &headFrame) {
   String metadataText(reinterpret_cast<const char *>(headFrame.data.data()), headFrame.data.size());
 
@@ -1050,8 +1294,13 @@ bool handleRequest(uint16_t requestId, const Frame &headFrame) {
     sendError(requestId, F("invalid request metadata"));
     return false;
   }
+  if (handleWifiControlRequest(requestId, metadata)) {
+    requestBody.release();
+    return true;
+  }
   if (!ensureWifi()) {
-    sendError(requestId, F("Wi-Fi is not connected"));
+    sendError(requestId, F("Wi-Fi is not connected; use /connect to configure it"));
+    requestBody.release();
     return false;
   }
 
@@ -1100,9 +1349,6 @@ bool handleRequest(uint16_t requestId, const Frame &headFrame) {
 
   const bool ended = sendFrame(RESPONSE_END, requestId, responseStream.sequence(), nullptr, 0);
   http.end();
-  if (ended) {
-    Serial.printf("HTTP %s %s -> %d\n", metadata.method.c_str(), metadata.url.c_str(), status);
-  }
   return ended;
 }
 
@@ -1111,18 +1357,18 @@ void setup() {
   Serial.setRxBufferSize(SERIAL_RX_BUFFER_BYTES);
   Serial.setTxBufferSize(SERIAL_TX_BUFFER_BYTES);
   Serial.begin(SERIAL_BAUD, SERIAL_8N1);
-  delay(500);
-
-  Serial.println();
-  Serial.println("Pi serial HTTP peer");
-  Serial.printf("Chip: %s rev %d\n", ESP.getChipModel(), ESP.getChipRevision());
-  Serial.printf("Serial: %lu baud\n", static_cast<unsigned long>(SERIAL_BAUD));
-  Serial.printf("Free heap: %lu bytes\n", static_cast<unsigned long>(ESP.getFreeHeap()));
 
   tlsClient.useBuiltinCACertBundle();
   tlsClient.setHandshakeTimeout(30);
-  connectWifi();
-  Serial.println("Waiting for serial requests");
+
+  loadWifiCredentials();
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
+  WiFi.setSleep(false);
+  if (wifiConfigured) {
+    startWifiConnection();
+  }
 }
 
 

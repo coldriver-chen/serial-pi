@@ -50,6 +50,32 @@ The system `node` command must be on `PATH`. Set `PI_NODE_BINARY` to select a
 specific Node.js executable. The helper resolves `serialport` from the package
 installation; npm installs this dependency automatically.
 
+## ESP32 Arduino peer
+
+`examples/sketch_nov29a` is the ESP32 Arduino peer for board `ESP32 Dev Module`.
+It has no compiled-in WiFi credentials and does not print a startup banner. The
+serial port enters framed protocol mode as soon as the sketch starts.
+
+Configure WiFi from Pi:
+
+```text
+/connect "office wifi" "wifi password"
+/status
+/scan
+```
+
+`/connect` stores the SSID and password in ESP32 NVS, so they survive reboots.
+It waits up to 30 seconds for the connection. `/status` reports the saved SSID
+and, when connected, the IP address, RSSI, and channel. `/scan` returns up to
+64 nearby networks. The sketch does not encrypt NVS, so access to the ESP32
+flash is equivalent to access to the saved password.
+
+The WiFi control commands are serial requests to
+`pi-serial://wifi/status`, `pi-serial://wifi/scan`, and
+`pi-serial://wifi/connect`. They reuse the normal response framing and do not
+require a network connection before `/connect` or `/scan`. The Python peer does
+not implement these endpoints.
+
 ## Protocol
 
 Each frame is SLIP-delimited and has this binary payload before escaping:

@@ -16,6 +16,16 @@ Extensions, prompt templates, and skills can add commands. The command menu in P
 | `/logout` | Remove provider authentication |
 | `/llama` | Manage models on the configured llama.cpp router |
 
+## Serial peer
+
+These commands are available when Pi uses the serial transport and the peer implements the WiFi control endpoints. The ESP32 Arduino peer in `examples/sketch_nov29a` does.
+
+| Command | Description |
+|---|---|
+| `/connect "<ssid>" "<password>"` | Save WiFi credentials on the peer and connect |
+| `/status` | Show WiFi connection state, SSID, IP address, signal strength, and channel |
+| `/scan` | Scan for nearby WiFi networks |
+
 ## Sessions and context
 
 | Command | Description |

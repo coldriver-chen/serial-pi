@@ -110,6 +110,14 @@ import { RADIUS_PROVIDER_ID } from "../../core/radius.ts";
 import { planRadiusMcpServer } from "../../core/radius-mcp.ts";
 import type { ResourceDiagnostic } from "../../core/resource-loader.ts";
 import {
+	connectSerialWifi,
+	formatSerialWifiScan,
+	formatSerialWifiStatus,
+	getSerialWifiStatus,
+	parseSerialWifiConnectCommand,
+	scanSerialWifiNetworks,
+} from "../../core/serial-wifi.ts";
+import {
 	formatMissingSessionCwdPrompt,
 	getMissingSessionCwdOptions,
 	type MissingSessionCwdChoice,
@@ -3485,6 +3493,21 @@ export class InteractiveMode {
 				const providerRef = text.startsWith("/login ") ? text.slice(7).trim() : undefined;
 				this.editor.setText("");
 				await this.handleLoginCommand(providerRef);
+				return;
+			}
+			if (text === "/connect" || text.startsWith("/connect ")) {
+				this.editor.setText("");
+				await this.handleWifiConnectCommand(text);
+				return;
+			}
+			if (text === "/status") {
+				this.editor.setText("");
+				await this.handleWifiStatusCommand();
+				return;
+			}
+			if (text === "/scan") {
+				this.editor.setText("");
+				await this.handleWifiScanCommand();
 				return;
 			}
 			if (text === "/logout") {
@@ -6934,6 +6957,49 @@ export class InteractiveMode {
 		this.chatContainer.addChild(new Spacer(1));
 		const displayName = sessionName ?? name;
 		this.chatContainer.addChild(new ThemedText(() => theme.fg("dim", `Session name set: ${displayName}`), 1, 0));
+		this.ui.requestRender();
+	}
+
+	private async handleWifiConnectCommand(text: string): Promise<void> {
+		const parsed = parseSerialWifiConnectCommand(text);
+		if (parsed.kind === "error") {
+			this.showWarning(parsed.message);
+			return;
+		}
+
+		this.showStatus(`Connecting to Wi-Fi: ${parsed.ssid}`);
+		try {
+			const status = await connectSerialWifi(parsed.ssid, parsed.password);
+			if (status.connected) {
+				this.showWifiDetails(formatSerialWifiStatus(status));
+			} else {
+				this.showError(formatSerialWifiStatus(status));
+			}
+		} catch (error) {
+			this.showError(`Wi-Fi connection failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	private async handleWifiStatusCommand(): Promise<void> {
+		try {
+			this.showWifiDetails(formatSerialWifiStatus(await getSerialWifiStatus()));
+		} catch (error) {
+			this.showError(`Wi-Fi status failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	private async handleWifiScanCommand(): Promise<void> {
+		this.showStatus("Scanning for Wi-Fi networks...");
+		try {
+			this.showWifiDetails(formatSerialWifiScan(await scanSerialWifiNetworks()));
+		} catch (error) {
+			this.showError(`Wi-Fi scan failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	private showWifiDetails(message: string): void {
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(message, 1, 0));
 		this.ui.requestRender();
 	}
 

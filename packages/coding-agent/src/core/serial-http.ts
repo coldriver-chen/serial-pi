@@ -14,6 +14,7 @@ const OMITTED_REQUEST_HEADERS = new Set([
 	"host",
 	"transfer-encoding",
 ]);
+let serialHttpFetchInstalled = false;
 
 interface SerialHttpOptions {
 	path: string;
@@ -60,10 +61,16 @@ export function installSerialHttpFetch(): string | undefined {
 	const timeoutMs = parsePositiveInteger(process.env.PI_SERIAL_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, "PI_SERIAL_TIMEOUT_MS");
 	const transport = new SerialHttpTransport({ path, baudRate, timeoutMs });
 	globalThis.fetch = (input, init) => transport.fetch(input, init);
+	serialHttpFetchInstalled = true;
 	// Startup catalogs, update checks, and package operations must not bypass the serial peer.
 	process.env.PI_OFFLINE = "1";
 	process.env.PI_SKIP_VERSION_CHECK = "1";
 	return path;
+}
+
+/** Reports whether network requests are routed through the serial peer. */
+export function isSerialHttpFetchInstalled(): boolean {
+	return serialHttpFetchInstalled;
 }
 
 class SerialHttpTransport {

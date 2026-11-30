@@ -78,11 +78,13 @@ Serial HTTP peer listening on COM111 at 921600
 
 保持窗口运行。Python 端现在负责所有实际 HTTP 请求。
 
+Python 代理不实现 `/connect`、`/status` 和 `/scan`，这些命令需要下面的 ESP32 固件。
+
 ## 3.2 连接ESP32 USB（实际运行）
 
 烧录ESP32 USB的固件，在`packages\coding-agent\examples\sketch_nov29a`下（选择`ESP32 Dev Module`烧录）。
 
-连接ESP32 USB，等待几秒初始化完成。
+连接ESP32 USB。固件不输出启动文本，串口建立后直接进入帧协议。
 
 ```PowerShell
 $env:PI_SERIAL_PORT = "COM3" # 改为真实的串口
@@ -101,7 +103,24 @@ cd C:\Users\chen\Desktop\pi\.artifacts\serial-build\windows-x64
 .\pi.exe
 ```
 
-## 5. 登录 DeepSeek
+## 5. 配置 ESP32 Wi-Fi
+
+首次连接或更换网络时，在 Pi 中执行：
+
+```text
+/connect "WIFI_SSID" "WIFI_PASSWORD"
+```
+
+SSID 或密码包含空格时必须使用引号。凭据保存在 ESP32 NVS 中，重启后继续使用；该 NVS 数据未加密，能读取 ESP32 flash 的人也能读取密码。
+
+查看当前连接状态或扫描附近网络：
+
+```text
+/status
+/scan
+```
+
+## 6. 登录 DeepSeek
 
 只有Deepseek是实际转发到串口的。
 
