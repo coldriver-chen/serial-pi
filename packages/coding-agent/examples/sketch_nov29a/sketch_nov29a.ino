@@ -14,6 +14,9 @@ const uint32_t SERIAL_RX_BUFFER_BYTES = 16384;
 const uint32_t SERIAL_TX_BUFFER_BYTES = 8192;
 
 const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;
+const uint16_t WIFI_SCAN_STATE_DELAY_MS = 100;
+const uint16_t WIFI_SCAN_RETRY_DELAY_MS = 250;
+const uint32_t WIFI_SCAN_COMPLETION_TIMEOUT_MS = 15000;
 const size_t WIFI_SSID_MAX_BYTES = 32;
 const size_t WIFI_PASSWORD_MAX_BYTES = 64;
 const int WIFI_SCAN_RESULT_LIMIT = 64;
@@ -549,10 +552,45 @@ String buildWifiStatusJson() {
 }
 
 
+int16_t scanWifiNetworks() {
+  int16_t networkCount = WiFi.scanNetworks(false, true);
+  if (networkCount == WIFI_SCAN_RUNNING) {
+    const uint32_t startedAt = millis();
+    while (networkCount == WIFI_SCAN_RUNNING && millis() - startedAt < WIFI_SCAN_COMPLETION_TIMEOUT_MS) {
+      delay(50);
+      networkCount = WiFi.scanComplete();
+    }
+  }
+  return networkCount;
+}
+
+
 String buildWifiScanJson() {
   WiFi.mode(WIFI_STA);
-  const int networkCount = WiFi.scanNetworks();
-  const int includedCount = networkCount > 0 ? min(networkCount, WIFI_SCAN_RESULT_LIMIT) : 0;
+  const bool wasConnected = WiFi.status() == WL_CONNECTED;
+  bool interruptedConnection = false;
+
+  // A station that is reconnecting can reject a scan with WIFI_SCAN_FAILED.
+  WiFi.setAutoReconnect(false);
+  if (!wasConnected) {
+    WiFi.disconnect(false, false);
+    delay(WIFI_SCAN_STATE_DELAY_MS);
+  }
+
+  int16_t networkCount = scanWifiNetworks();
+
+  if (networkCount < 0) {
+    delay(WIFI_SCAN_RETRY_DELAY_MS);
+    if (wasConnected) {
+      WiFi.disconnect(false, false);
+      interruptedConnection = true;
+      delay(WIFI_SCAN_STATE_DELAY_MS);
+    }
+    networkCount = scanWifiNetworks();
+  }
+
+  const int includedCount =
+      networkCount > 0 ? min(static_cast<int>(networkCount), WIFI_SCAN_RESULT_LIMIT) : 0;
 
   String result;
   result.reserve(256 + (includedCount * 96));
@@ -573,9 +611,17 @@ String buildWifiScanJson() {
   }
   result += F("],\"truncated\":");
   result += networkCount > WIFI_SCAN_RESULT_LIMIT ? F("true") : F("false");
+  if (networkCount < 0) {
+    result += F(",\"error\":");
+    appendJsonString(result, networkCount == WIFI_SCAN_RUNNING ? F("Wi-Fi scan timed out") : F("Wi-Fi scan failed"));
+  }
   result += '}';
 
   WiFi.scanDelete();
+  WiFi.setAutoReconnect(true);
+  if (wifiConfigured && (!wasConnected || interruptedConnection)) {
+    startWifiConnection();
+  }
   return result;
 }
 

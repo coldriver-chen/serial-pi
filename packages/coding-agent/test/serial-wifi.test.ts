@@ -59,4 +59,10 @@ describe("Wi-Fi response formatting", () => {
 		expect(scan).toContain("office (secured, -42 dBm, ch 6)");
 		expect(scan).toContain("<hidden> (open, -70 dBm, ch 11)");
 	});
+
+	it("reports scan failures instead of showing an empty list", () => {
+		expect(formatSerialWifiScan({ networks: [], truncated: false, error: "Wi-Fi scan failed" })).toBe(
+			"Wi-Fi scan failed",
+		);
+	});
 });

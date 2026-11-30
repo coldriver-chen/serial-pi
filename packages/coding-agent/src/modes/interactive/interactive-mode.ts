@@ -6991,7 +6991,13 @@ export class InteractiveMode {
 	private async handleWifiScanCommand(): Promise<void> {
 		this.showStatus("Scanning for Wi-Fi networks...");
 		try {
-			this.showWifiDetails(formatSerialWifiScan(await scanSerialWifiNetworks()));
+			const result = await scanSerialWifiNetworks();
+			const message = formatSerialWifiScan(result);
+			if (result.error) {
+				this.showError(message);
+			} else {
+				this.showWifiDetails(message);
+			}
 		} catch (error) {
 			this.showError(`Wi-Fi scan failed: ${error instanceof Error ? error.message : String(error)}`);
 		}

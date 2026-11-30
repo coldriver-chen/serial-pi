@@ -21,6 +21,7 @@ export interface SerialWifiNetwork {
 export interface SerialWifiScanResult {
 	networks: SerialWifiNetwork[];
 	truncated: boolean;
+	error?: string;
 }
 
 export type ParsedSerialWifiConnectCommand =
@@ -79,6 +80,9 @@ export function formatSerialWifiStatus(status: SerialWifiStatus): string {
 
 /** Formats a Wi-Fi scan response for display in the chat. */
 export function formatSerialWifiScan(result: SerialWifiScanResult): string {
+	if (result.error) {
+		return result.error;
+	}
 	if (result.networks.length === 0) {
 		return "No Wi-Fi networks found.";
 	}
@@ -152,6 +156,9 @@ function parseSerialWifiScan(value: unknown): SerialWifiScanResult {
 	if (!isRecord(value) || !Array.isArray(value.networks) || typeof value.truncated !== "boolean") {
 		throw new Error("Serial WiFi peer returned an invalid scan.");
 	}
+	if (value.error !== undefined && typeof value.error !== "string") {
+		throw new Error("Serial WiFi peer returned an invalid scan.");
+	}
 
 	const networks = value.networks.map((network) => {
 		if (
@@ -172,7 +179,7 @@ function parseSerialWifiScan(value: unknown): SerialWifiScanResult {
 			secure: network.secure,
 		};
 	});
-	return { networks, truncated: value.truncated };
+	return { networks, truncated: value.truncated, ...(value.error !== undefined && { error: value.error }) };
 }
 
 function tokenizeCommand(text: string): { kind: "tokens"; tokens: string[] } | { kind: "error"; message: string } {

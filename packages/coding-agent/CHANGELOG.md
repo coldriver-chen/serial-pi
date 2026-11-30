@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Fixed `/scan` reporting `No Wi-Fi networks found.` after the configured network disconnected; the serial peer now pauses reconnection while scanning, retries failed scans, and reports scan failures separately
 - Fixed provider API tracing producing no output for non-Responses providers such as DeepSeek: traces now wrap the unified provider fetch path and record HTTP requests, response status, SSE events, and tool calls to `pi-response-api.jsonl`
 - Fixed Pi selecting the OpenAI Codex WebSocket transport: OpenAI Codex requests now always use HTTP SSE Responses, and legacy WebSocket transport settings are ignored
 - Fixed sessions with very many entries after the last compaction (about 120k or more) failing to load with `RangeError: Maximum call stack size exceeded` when building the context ([#12154](https://github.com/earendil-works/pi/issues/12154))
