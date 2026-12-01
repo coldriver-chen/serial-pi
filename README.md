@@ -20,6 +20,154 @@ Pi ships with powerful defaults but skips features like sub-agents and plan mode
 
 Use Pi [interactively](packages/coding-agent/docs/usage.md), automate it in [print or JSON mode](packages/coding-agent/docs/cli.md), control it over [RPC](packages/coding-agent/docs/rpc.md), or build apps with the [Pi TypeScript SDK](packages/coding-agent/docs/sdk.md). See [OpenClaw](https://github.com/OpenClaw/OpenClaw) for a real-world integration.
 
+This checkout also adds a Windows serial transport for DeepSeek. Pi keeps its normal terminal interface, but DeepSeek model traffic can travel from Pi over USB serial to an ESP32, which connects to DeepSeek and streams the response back. WiFi control commands such as `/connect`, `/status`, and `/scan` use the same serial link.
+
+## DeepSeek over serial
+
+The serial transport is intended for setups where the machine running Pi should not make the provider request directly. The host writes framed DeepSeek requests to the serial port. The ESP32 peer performs the HTTPS request, then streams the DeepSeek SSE response back to Pi, where the existing OpenAI-compatible adapter continues to parse text, reasoning, and tool calls.
+
+```text
+Pi DeepSeek adapter -> serial helper -> USB serial -> ESP32 -> api.deepseek.com
+                                                         |
+Pi DeepSeek adapter <- serial frames <- SSE response <---+
+```
+
+When serial transport is active, Pi disables version checks, catalog refreshes, package downloads, telemetry, and other startup network activity. The system `node` command starts the serial helper, and the helper loads the native `serialport` dependency. Only DeepSeek is configured as the provider that uses this path in the steps below.
+
+See [Serial HTTP Transport](packages/coding-agent/docs/serial-transport.md) for the frame format and implementation details.
+
+### Prerequisites
+
+For a real ESP32 connection you need:
+
+- Node.js 22.19 or newer and Bun.
+- An ESP32 Dev Module connected over USB.
+- The USB serial port name, for example `COM3`.
+- A 2.4 GHz WiFi network reachable by the ESP32.
+
+The Python virtual serial peer also needs Python and `pyserial`:
+
+```powershell
+node --version
+bun --version
+python --version
+python -m pip show pyserial
+[System.IO.Ports.SerialPort]::GetPortNames()
+```
+
+`GetPortNames()` must list the ESP32 port or the paired virtual ports. If `pyserial` is missing, install it with `python -m pip install pyserial`.
+
+### Build the Windows executable
+
+Older `.artifacts` executables do not include serial transport changes. Build a fresh binary from the repository root:
+
+```powershell
+cd C:\path\to\pi
+npm ci --ignore-scripts
+npm run build:offline
+
+& "C:\Program Files\Git\bin\bash.exe" scripts/build-binaries.sh `
+  --skip-install `
+  --skip-build `
+  --platform windows-x64 `
+  --out .artifacts/serial-build
+```
+
+Use the resulting executable:
+
+```text
+.artifacts\serial-build\windows-x64\pi.exe
+```
+
+Verify that the helper and serial native dependency were copied next to it:
+
+```powershell
+Test-Path .artifacts\serial-build\windows-x64\serial-http-helper.mjs
+Test-Path .artifacts\serial-build\windows-x64\node_modules\serialport
+Test-Path .artifacts\serial-build\windows-x64\node_modules\@serialport\bindings-cpp
+```
+
+All three commands must return `True`.
+
+For source-level testing, the built Node bundle can be run without creating another standalone binary:
+
+```powershell
+node packages\coding-agent\dist\bundle\cli.js
+```
+
+### Flash the ESP32 peer
+
+Open [sketch_nov29a.ino](packages/coding-agent/examples/sketch_nov29a/sketch_nov29a.ino) in Arduino IDE, select `ESP32 Dev Module`, select the ESP32 USB port, and upload it.
+
+The firmware does not print a startup banner. After the serial port opens, it enters framed protocol mode and waits for Pi requests. WiFi credentials are not compiled into the sketch. Configure them from Pi after the serial link is running.
+
+The current protocol version is `2`. Rebuild the Pi executable and reflash the ESP32 together; a version `2` host waits for a request-frame acknowledgement from the peer.
+
+### Start Pi with the ESP32
+
+Open a PowerShell window and select the real ESP32 serial port:
+
+```powershell
+$env:PI_SERIAL_PORT = "COM3"
+$env:PI_SERIAL_BAUD = "921600"
+$env:PI_SERIAL_TIMEOUT_MS = "300000"
+$env:PI_RESPONSE_API_TRACE = "0"
+
+cd C:\path\to\pi\.artifacts\serial-build\windows-x64
+.\pi.exe
+```
+
+On Windows, Pi defaults to `COM110` when `PI_SERIAL_PORT` is unset. Set `PI_SERIAL_PORT=off` to disable serial transport for debugging. Set `PI_NODE_BINARY` when the required Node.js executable is not the system `node`.
+
+Inside Pi, configure WiFi on the first connection or after changing networks:
+
+```text
+/connect "WIFI_SSID" "WIFI_PASSWORD"
+/status
+/scan
+```
+
+Use quotes when the SSID or password contains spaces. `/connect` waits up to 30 seconds for the ESP32 to connect. The credentials are stored in ESP32 NVS and survive reboots. NVS is not encrypted, so anyone who can read the ESP32 flash can read the WiFi password.
+
+Log in to DeepSeek as usual:
+
+```text
+/login
+```
+
+Select `DeepSeek`, choose API key login, paste the key, and then choose the model:
+
+```text
+/model
+```
+
+Select `deepseek/deepseek-flash`, then start a task. The API key is stored locally by Pi; model requests and streamed responses use the serial link.
+
+### Optional: test with a virtual serial pair
+
+For host-only testing, create a paired virtual serial port with a tool such as SerialLoom, for example `COM110` and `COM111`. Set Pi to one side of the pair:
+
+```powershell
+$env:PI_SERIAL_PORT = "COM110"
+```
+
+Start the Python peer on the other side in a separate PowerShell window:
+
+```powershell
+cd C:\path\to\pi
+python -u packages\coding-agent\examples\serial-http-proxy.py COM111 921600
+```
+
+Wait for:
+
+```text
+Serial HTTP peer listening on COM111 at 921600
+```
+
+Keep that window running, then start Pi with the same environment variables shown above. The Python peer performs the actual DeepSeek network request. It does not implement `/connect`, `/status`, or `/scan`; those commands require the ESP32 firmware.
+
+If a request fails with `connection refused`, check `/status`, confirm the ESP32 still has internet access, and verify that the selected serial port is the ESP32 port rather than an unrelated Bluetooth or virtual port. The ESP32 firmware retries a failed initial network connection once after reconnecting WiFi.
+
 ## Getting started
 
 Install the command-line interface:
@@ -73,15 +221,15 @@ npm run update:model-catalog-pin
 
 This monorepo contains the Pi CLI and its supporting libraries.
 
-| Package | Description |
-|---------|-------------|
-| **[@earendil-works/chord](packages/chord)** | Object runtime for apps across processes: contracts, documents, a store, links, plugins with hot reload, HTTP, workers, web and terminal clients |
-| **[@earendil-works/pi-telemetry](packages/telemetry)** | Vendor-neutral telemetry contracts, reference adapter, conformance tests, and typed schemas |
-| **[@earendil-works/pi-ai](packages/ai)** | Unified multi-provider LLM API (OpenAI, Anthropic, Google, etc.) |
-| **[@earendil-works/pi-durable](packages/durable)** | Durable conversation, task, and document runtime |
-| **[@earendil-works/pi-agent-core](packages/agent)** | Agent runtime with tool calling and state management |
-| **[@earendil-works/pi-coding-agent](packages/coding-agent)** | Interactive coding agent CLI |
-| **[@earendil-works/pi-tui](packages/tui)** | Terminal UI library with differential rendering |
+| Package                                                           | Description                                                                                                                                      |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **[@earendil-works/chord](packages/chord)**                  | Object runtime for apps across processes: contracts, documents, a store, links, plugins with hot reload, HTTP, workers, web and terminal clients |
+| **[@earendil-works/pi-telemetry](packages/telemetry)**       | Vendor-neutral telemetry contracts, reference adapter, conformance tests, and typed schemas                                                      |
+| **[@earendil-works/pi-ai](packages/ai)**                     | Unified multi-provider LLM API (OpenAI, Anthropic, Google, etc.)                                                                                 |
+| **[@earendil-works/pi-durable](packages/durable)**           | Durable conversation, task, and document runtime                                                                                                 |
+| **[@earendil-works/pi-agent-core](packages/agent)**          | Agent runtime with tool calling and state management                                                                                             |
+| **[@earendil-works/pi-coding-agent](packages/coding-agent)** | Interactive coding agent CLI                                                                                                                     |
+| **[@earendil-works/pi-tui](packages/tui)**                   | Terminal UI library with differential rendering                                                                                                  |
 
 For Slack/chat automation and workflows see [earendil-works/pi-chat](https://github.com/earendil-works/pi-chat).
 
