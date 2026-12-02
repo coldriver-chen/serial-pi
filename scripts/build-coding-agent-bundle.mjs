@@ -106,12 +106,18 @@ function commonBuildOptions() {
 function validateExternalImports(metafiles) {
 	const unexpected = new Set();
 	for (const metafile of metafiles) {
-		for (const input of Object.values(metafile.inputs)) {
+		for (const [inputPath, input] of Object.entries(metafile.inputs)) {
 			for (const imported of input.imports) {
-				if (!imported.external || isBuiltin(imported.path) || allowedExternalPackages.has(imported.path)) {
+				// esbuild records its CommonJS runtime symbol as a synthetic "<runtime>" import.
+				if (
+					!imported.external ||
+					isBuiltin(imported.path) ||
+					imported.path === "<runtime>" ||
+					allowedExternalPackages.has(imported.path)
+				) {
 					continue;
 				}
-				unexpected.add(imported.path);
+				unexpected.add(`${imported.path} (from ${inputPath})`);
 			}
 		}
 	}

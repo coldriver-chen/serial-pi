@@ -4,7 +4,6 @@
 
 ### Added
 
-- Added default-on JSONL tracing for OpenAI Responses, Azure OpenAI Responses, and OpenAI Codex Responses. It appends each HTTP request payload, response status, parsed SSE type, and function/custom tool-call fields to `pi-response-api.jsonl` without logging headers. Set `PI_RESPONSE_API_TRACE_FILE` to change the path or `PI_RESPONSE_API_TRACE=0` to disable it
 - Added `compat.supportsStrictMode` to the `google-generative-ai` and `google-vertex` APIs, so Gemini 3+ models served under IDs without the version can use strict tools (`VALIDATED` function calling); unset keeps the model ID detection ([#12321](https://github.com/earendil-works/pi/issues/12321))
 
 ### Fixed

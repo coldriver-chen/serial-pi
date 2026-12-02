@@ -76,6 +76,20 @@ The WiFi control commands are serial requests to
 require a network connection before `/connect` or `/scan`. The Python peer does
 not implement these endpoints.
 
+## Diagnostics
+
+Serial and ESP32 activity is recorded in `pi.log` beside the executable. Each
+request has a numeric `requestId`; errors include the helper stderr, exit code,
+malformed-frame reason, timeout, and response counters. Provider requests that
+travel over serial also have a `traceId`, so the provider request, serial
+transaction, and parsed SSE events can be matched. If the log file or its
+directory is deleted, the next log entry recreates it.
+
+Set `PI_LOG_LEVEL=debug` for helper lifecycle and parsed Wi-Fi responses.
+Set `PI_LOG_LEVEL=trace` to include provider request bodies and every parsed
+SSE event. `PI_LOG_FILE` changes the log path, and `PI_PROVIDER_TRACE=0`
+disables provider payload and SSE logging.
+
 ## Protocol
 
 Each frame is SLIP-delimited and has this binary payload before escaping:

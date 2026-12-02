@@ -111,7 +111,7 @@ Open a PowerShell window and select the real ESP32 serial port:
 $env:PI_SERIAL_PORT = "COM3"
 $env:PI_SERIAL_BAUD = "921600"
 $env:PI_SERIAL_TIMEOUT_MS = "300000"
-$env:PI_RESPONSE_API_TRACE = "0"
+$env:PI_LOG_LEVEL = "debug"
 
 cd C:\path\to\pi\.artifacts\serial-build\windows-x64
 .\pi.exe
@@ -167,6 +167,30 @@ Serial HTTP peer listening on COM111 at 921600
 Keep that window running, then start Pi with the same environment variables shown above. The Python peer performs the actual DeepSeek network request. It does not implement `/connect`, `/status`, or `/scan`; those commands require the ESP32 firmware.
 
 If a request fails with `connection refused`, check `/status`, confirm the ESP32 still has internet access, and verify that the selected serial port is the ESP32 port rather than an unrelated Bluetooth or virtual port. The ESP32 firmware retries a failed initial network connection once after reconnecting WiFi.
+
+## Diagnostics and logs
+
+Pi writes structured pino logs to `~/.pi/agent/pi.log`. On Windows this is `%USERPROFILE%\.pi\agent\pi.log`. Logs stay off stdout so interactive, print, JSON, and RPC output keep their normal format.
+
+```powershell
+$env:PI_LOG_LEVEL = "info"    # fatal, error, warn, info, debug, trace, or silent
+$env:PI_LOG_FILE = "C:\logs\pi.log"
+$env:PI_PROVIDER_TRACE = "0"  # disable provider request-body and SSE event logs
+```
+
+The default `info` level records CLI startup and mode, provider request metadata and response status, DeepSeek failures and retries, serial request/frame/helper events, ESP32 Wi-Fi command results, diagnostics, and uncaught errors. `debug` adds serial helper details and parsed ESP32 responses. `trace` adds provider request bodies and every parsed SSE event.
+
+Provider request bodies and SSE events can contain conversation and tool content. Authentication headers and fields named `authorization`, `apiKey`, `api_key`, or `password` are redacted.
+
+Useful PowerShell queries:
+
+```powershell
+Get-Content "$env:USERPROFILE\.pi\agent\pi.log" | Select-String '"level":(50|60)'
+Get-Content "$env:USERPROFILE\.pi\agent\pi.log" | Select-String 'deepseek|serial\.|esp32|provider\.'
+Get-Content "$env:USERPROFILE\.pi\agent\pi.log" | ConvertFrom-Json |
+  Where-Object { $_.event -match 'provider|serial' } |
+  Select-Object time, level, event, traceId, requestId, status, err
+```
 
 ## Getting started
 

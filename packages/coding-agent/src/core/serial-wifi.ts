@@ -1,4 +1,6 @@
 // Serial WiFi control commands handled by the ESP32 peer.
+
+import { getLogger, logError } from "./logging.ts";
 import { isSerialHttpFetchInstalled } from "./serial-http.ts";
 
 export interface SerialWifiStatus {
@@ -48,18 +50,90 @@ export function parseSerialWifiConnectCommand(text: string): ParsedSerialWifiCon
 
 /** Reads the Wi-Fi connection state from the serial peer. */
 export async function getSerialWifiStatus(): Promise<SerialWifiStatus> {
-	return parseSerialWifiStatus(await requestSerialWifi("status"));
+	try {
+		const value = await requestSerialWifi("status");
+		let status: SerialWifiStatus;
+		try {
+			status = parseSerialWifiStatus(value);
+		} catch (error) {
+			logError(getLogger(), "serial.wifi_status_invalid", error, { value });
+			throw error;
+		}
+		getLogger().info(
+			{
+				event: "serial.wifi_status",
+				configured: status.configured,
+				connected: status.connected,
+				status: status.status,
+				ssid: status.ssid,
+				ip: status.ip,
+				rssi: status.rssi,
+				channel: status.channel,
+			},
+			"Serial WiFi status received",
+		);
+		return status;
+	} catch (error) {
+		logError(getLogger(), "serial.wifi_status_failed", error);
+		throw error;
+	}
 }
 
 /** Scans for nearby Wi-Fi networks through the serial peer. */
 export async function scanSerialWifiNetworks(): Promise<SerialWifiScanResult> {
-	return parseSerialWifiScan(await requestSerialWifi("scan"));
+	try {
+		const value = await requestSerialWifi("scan");
+		let result: SerialWifiScanResult;
+		try {
+			result = parseSerialWifiScan(value);
+		} catch (error) {
+			logError(getLogger(), "serial.wifi_scan_invalid", error, { value });
+			throw error;
+		}
+		getLogger().info(
+			{ event: "serial.wifi_scan", networks: result.networks.length, truncated: result.truncated },
+			"Serial WiFi scan completed",
+		);
+		return result;
+	} catch (error) {
+		logError(getLogger(), "serial.wifi_scan_failed", error);
+		throw error;
+	}
 }
 
 /** Saves credentials on the serial peer and waits for its Wi-Fi connection attempt. */
 export async function connectSerialWifi(ssid: string, password: string): Promise<SerialWifiStatus> {
 	const body = JSON.stringify({ ssid, password });
-	return parseSerialWifiStatus(await requestSerialWifi("connect", { method: "POST", body }));
+	const startedAt = Date.now();
+	try {
+		const value = await requestSerialWifi("connect", { method: "POST", body });
+		let status: SerialWifiStatus;
+		try {
+			status = parseSerialWifiStatus(value);
+		} catch (error) {
+			logError(getLogger(), "serial.wifi_connect_invalid", error, { ssid, value });
+			throw error;
+		}
+		getLogger().info(
+			{
+				event: "serial.wifi_connect",
+				ssid,
+				configured: status.configured,
+				connected: status.connected,
+				status: status.status,
+				ip: status.ip,
+				durationMs: Date.now() - startedAt,
+			},
+			"Serial WiFi connection finished",
+		);
+		return status;
+	} catch (error) {
+		logError(getLogger(), "serial.wifi_connect_failed", error, {
+			ssid,
+			durationMs: Date.now() - startedAt,
+		});
+		throw error;
+	}
 }
 
 /** Formats a Wi-Fi status response for display in the chat. */
@@ -101,22 +175,64 @@ export function formatSerialWifiScan(result: SerialWifiScanResult): string {
 
 async function requestSerialWifi(command: string, init?: RequestInit): Promise<unknown> {
 	if (!isSerialHttpFetchInstalled()) {
-		throw new Error("Serial transport is not configured. Set PI_SERIAL_PORT.");
+		const error = new Error("Serial transport is not configured. Set PI_SERIAL_PORT.");
+		logError(getLogger(), "serial.wifi_unavailable", error, { command });
+		throw error;
 	}
 
-	const response = await fetch(`pi-serial://wifi/${command}`, {
-		...init,
-		headers: { "Content-Type": "application/json" },
-	});
-	const text = await response.text();
-	if (!response.ok) {
-		throw new Error(`Serial WiFi peer returned HTTP ${response.status}: ${text}`);
-	}
-
+	const startedAt = Date.now();
+	const url = `pi-serial://wifi/${command}`;
+	getLogger().info(
+		{ event: "serial.wifi_request", command, method: init?.method ?? "GET", url },
+		"Sending serial WiFi command",
+	);
 	try {
-		return JSON.parse(text) as unknown;
-	} catch {
-		throw new Error("Serial WiFi peer returned invalid JSON.");
+		const response = await fetch(url, {
+			...init,
+			headers: { "Content-Type": "application/json" },
+		});
+		const text = await response.text();
+		if (!response.ok) {
+			const error = new Error(`Serial WiFi peer returned HTTP ${response.status}: ${text}`);
+			logError(getLogger(), "serial.wifi_http_error", error, {
+				command,
+				status: response.status,
+				statusText: response.statusText,
+				responseText: text,
+				durationMs: Date.now() - startedAt,
+			});
+			throw error;
+		}
+
+		try {
+			const value = JSON.parse(text) as unknown;
+			getLogger().debug(
+				{
+					event: "serial.wifi_response",
+					command,
+					status: response.status,
+					durationMs: Date.now() - startedAt,
+					value,
+				},
+				"Serial WiFi command completed",
+			);
+			return value;
+		} catch (error) {
+			const failure = new Error("Serial WiFi peer returned invalid JSON.", { cause: error });
+			logError(getLogger(), "serial.wifi_invalid_json", failure, {
+				command,
+				status: response.status,
+				responseText: text,
+			});
+			throw failure;
+		}
+	} catch (error) {
+		logError(getLogger(), "serial.wifi_request_failed", error, {
+			command,
+			url,
+			durationMs: Date.now() - startedAt,
+		});
+		throw error;
 	}
 }
 

@@ -28,6 +28,27 @@ export interface SerialFrame {
 	data: Uint8Array;
 }
 
+export type SerialFrameDecodeError =
+	| { reason: "invalid_escape"; byte: number; frameBytes: number }
+	| { reason: "short_frame"; frameBytes: number; minimumBytes: number }
+	| { reason: "protocol_version_mismatch"; frameBytes: number; version: number }
+	| {
+			reason: "checksum_mismatch";
+			frameBytes: number;
+			frameKind: number;
+			requestId: number;
+			sequence: number;
+			expectedCrc: number;
+			actualCrc: number;
+	  }
+	| {
+			reason: "unknown_frame_kind";
+			frameBytes: number;
+			frameKind: number;
+			requestId: number;
+			sequence: number;
+	  };
+
 /** Encodes one frame with SLIP delimiters and a CRC16-CCITT checksum. */
 export function encodeSerialFrame(frame: SerialFrame): Buffer {
 	const payload = Buffer.alloc(HEADER_BYTES + frame.data.length + CRC_BYTES);
@@ -61,6 +82,11 @@ export class SerialFrameDecoder {
 	private frame: number[] = [];
 	private inFrame = false;
 	private escaped = false;
+	private readonly onError: ((error: SerialFrameDecodeError) => void) | undefined;
+
+	constructor(options: { onError?: (error: SerialFrameDecodeError) => void } = {}) {
+		this.onError = options.onError;
+	}
 
 	push(chunk: Uint8Array): SerialFrame[] {
 		const frames: SerialFrame[] = [];
@@ -72,14 +98,16 @@ export class SerialFrameDecoder {
 				} else if (byte === SLIP_ESC_ESC) {
 					this.frame.push(SLIP_ESC);
 				} else {
+					this.onError?.({ reason: "invalid_escape", byte, frameBytes: this.frame.length + 1 });
 					this.resetFrame();
 				}
 				continue;
 			}
 			if (byte === SLIP_END) {
 				if (this.frame.length > 0) {
-					const frame = decodePayload(this.frame);
-					if (frame) frames.push(frame);
+					const result = decodePayload(this.frame);
+					if (result.kind === "frame") frames.push(result.frame);
+					else this.onError?.(result.error);
 				}
 				this.frame = [];
 				this.inFrame = true;
@@ -101,18 +129,60 @@ export class SerialFrameDecoder {
 	}
 }
 
-function decodePayload(payload: readonly number[]): SerialFrame | undefined {
-	if (payload.length < HEADER_BYTES + CRC_BYTES || payload[0] !== SERIAL_PROTOCOL_VERSION) return undefined;
-	const expectedCrc = (payload[payload.length - 2] << 8) | payload[payload.length - 1];
-	if (crc16(Uint8Array.from(payload.slice(0, -CRC_BYTES))) !== expectedCrc) return undefined;
+type DecodeResult = { kind: "frame"; frame: SerialFrame } | { kind: "error"; error: SerialFrameDecodeError };
 
+function decodePayload(payload: readonly number[]): DecodeResult {
+	if (payload.length < HEADER_BYTES + CRC_BYTES) {
+		return {
+			kind: "error",
+			error: { reason: "short_frame", frameBytes: payload.length, minimumBytes: HEADER_BYTES + CRC_BYTES },
+		};
+	}
+	const requestId = (payload[2] << 8) | payload[3];
+	const sequence = ((payload[4] << 24) | (payload[5] << 16) | (payload[6] << 8) | payload[7]) >>> 0;
+	if (payload[0] !== SERIAL_PROTOCOL_VERSION) {
+		return {
+			kind: "error",
+			error: { reason: "protocol_version_mismatch", frameBytes: payload.length, version: payload[0] },
+		};
+	}
+	const expectedCrc = (payload[payload.length - 2] << 8) | payload[payload.length - 1];
+	const actualCrc = crc16(Uint8Array.from(payload.slice(0, -CRC_BYTES)));
+	if (actualCrc !== expectedCrc) {
+		return {
+			kind: "error",
+			error: {
+				reason: "checksum_mismatch",
+				frameBytes: payload.length,
+				frameKind: payload[1],
+				requestId,
+				sequence,
+				expectedCrc,
+				actualCrc,
+			},
+		};
+	}
 	const kind = payload[1];
-	if (!isSerialFrameKind(kind)) return undefined;
+	if (!isSerialFrameKind(kind)) {
+		return {
+			kind: "error",
+			error: {
+				reason: "unknown_frame_kind",
+				frameBytes: payload.length,
+				frameKind: kind,
+				requestId,
+				sequence,
+			},
+		};
+	}
 	return {
-		kind,
-		requestId: (payload[2] << 8) | payload[3],
-		sequence: ((payload[4] << 24) | (payload[5] << 16) | (payload[6] << 8) | payload[7]) >>> 0,
-		data: Uint8Array.from(payload.slice(HEADER_BYTES, -CRC_BYTES)),
+		kind: "frame",
+		frame: {
+			kind,
+			requestId,
+			sequence,
+			data: Uint8Array.from(payload.slice(HEADER_BYTES, -CRC_BYTES)),
+		},
 	};
 }
 

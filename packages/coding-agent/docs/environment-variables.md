@@ -87,8 +87,9 @@ These variables are read by Pi itself:
 | `PI_TELEMETRY` | Override install/update telemetry and provider attribution headers: `1`/`true`/`yes` or `0`/`false`/`no` |
 | `PI_CODEMODE_MAX_WORKERS` | Maximum codemode workers alive at once across all sessions in the process; default `2`. Each worker's script may use up to 256 MB. Raise it when one process runs several sessions, such as in-process subagents. Further scripts wait for a free worker. See [Codemode](codemode.md) |
 | `PI_CACHE_RETENTION` | Set to `long` for extended provider prompt caching where supported |
-| `PI_RESPONSE_API_TRACE` | Set to `0` to disable default provider HTTP request and SSE JSONL traces; traces include tool calls |
-| `PI_RESPONSE_API_TRACE_FILE` | Override the trace path; default is `pi-response-api.jsonl` in the current working directory |
+| `PI_LOG_LEVEL` | Structured pino log level: `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`; default `info` |
+| `PI_LOG_FILE` | Override the pino log path; default is `pi.log` beside the executable |
+| `PI_PROVIDER_TRACE` | Set to `0` to disable provider request-body and SSE event logging; errors and request metadata are still logged |
 | `PI_SERIAL_PORT` | Send all HTTP requests through this serial port. Defaults to `COM110` on Windows; set to `off` to disable. See [Serial HTTP Transport](serial-transport.md) |
 | `PI_SERIAL_BAUD` | Serial baud rate for the serial HTTP transport; default `921600` |
 | `PI_SERIAL_TIMEOUT_MS` | Serial peer response timeout; default `300000` |

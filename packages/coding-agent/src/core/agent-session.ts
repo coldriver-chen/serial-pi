@@ -115,6 +115,7 @@ import {
 	wrapRegisteredTools,
 } from "./extensions/index.ts";
 import { type BeforeAgentStartTrigger, emitSessionShutdownEvent } from "./extensions/runner.ts";
+import { getLogger } from "./logging.ts";
 import { createToolNameMatcher, isMcpToolName } from "./mcp-servers.ts";
 import { type BashExecutionMessage, type CustomMessage, convertToLlm } from "./messages.ts";
 import { ModelRegistry } from "./model-registry.ts";
@@ -1105,6 +1106,55 @@ export class AgentSession {
 		for (const l of this._eventListeners) {
 			l(event);
 		}
+		const logger = getLogger();
+		switch (event.type) {
+			case "auto_retry_start":
+				logger.warn(
+					{
+						event: "agent.auto_retry_start",
+						sessionId: this.sessionId,
+						attempt: event.attempt,
+						maxAttempts: event.maxAttempts,
+						delayMs: event.delayMs,
+						errorMessage: event.errorMessage,
+					},
+					"Provider request retry scheduled",
+				);
+				break;
+			case "auto_retry_end":
+				if (event.success) {
+					logger.info(
+						{ event: "agent.auto_retry_succeeded", sessionId: this.sessionId, attempt: event.attempt },
+						"Provider request retry succeeded",
+					);
+				} else {
+					logger.error(
+						{
+							event: "agent.auto_retry_failed",
+							sessionId: this.sessionId,
+							attempt: event.attempt,
+							finalError: event.finalError,
+						},
+						"Provider request retry failed",
+					);
+				}
+				break;
+			case "compaction_end":
+				if (event.errorMessage) {
+					logger.error(
+						{
+							event: "agent.compaction_failed",
+							sessionId: this.sessionId,
+							reason: event.reason,
+							errorMessage: event.errorMessage,
+						},
+						"Compaction failed",
+					);
+				}
+				break;
+			default:
+				break;
+		}
 	}
 
 	private _emitQueueUpdate(): void {
@@ -1239,6 +1289,47 @@ export class AgentSession {
 			if (event.message.role === "assistant") {
 				const assistantMsg = event.message as AssistantMessage;
 				this._lastAssistantMessage = assistantMsg;
+				const logger = getLogger();
+				if (assistantMsg.stopReason === "error") {
+					logger.error(
+						{
+							event: "agent.assistant_error",
+							sessionId: this.sessionId,
+							provider: assistantMsg.provider,
+							model: assistantMsg.model,
+							api: assistantMsg.api,
+							responseId: assistantMsg.responseId,
+							responseModel: assistantMsg.responseModel,
+							rawStopReason: assistantMsg.rawStopReason,
+							errorMessage: assistantMsg.errorMessage,
+							usage: assistantMsg.usage,
+						},
+						"Assistant response failed",
+					);
+				} else if (assistantMsg.stopReason === "length") {
+					logger.warn(
+						{
+							event: "agent.assistant_length_limit",
+							sessionId: this.sessionId,
+							provider: assistantMsg.provider,
+							model: assistantMsg.model,
+							responseId: assistantMsg.responseId,
+							usage: assistantMsg.usage,
+						},
+						"Assistant response reached its output limit",
+					);
+				} else if (assistantMsg.stopReason === "aborted") {
+					logger.warn(
+						{
+							event: "agent.assistant_aborted",
+							sessionId: this.sessionId,
+							provider: assistantMsg.provider,
+							model: assistantMsg.model,
+							responseId: assistantMsg.responseId,
+						},
+						"Assistant response aborted",
+					);
+				}
 				if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "length") {
 					this._overflowRecoveryAttempted = false;
 				}

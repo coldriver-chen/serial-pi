@@ -687,3 +687,10 @@ export function getSessionsDir(): string {
 export function getDebugLogPath(): string {
 	return join(getAgentDir(), `${APP_NAME}-debug.log`);
 }
+
+/** Get the structured pino log path beside the CLI executable unless PI_LOG_FILE overrides it. */
+export function getLogFilePath(): string {
+	const configured = process.env.PI_LOG_FILE?.trim();
+	const baseDir = isBunBinary ? dirname(process.execPath) : getPackageDir();
+	return configured ? expandTildePath(configured) : join(baseDir, `${APP_NAME}.log`);
+}

@@ -6,12 +6,16 @@
 
 - Added a framed serial HTTP transport for Windows, defaulting to `COM110`, with a MicroPython-compatible Python peer that performs provider network requests on `COM111`
 - Added `/connect`, `/status`, and `/scan` for configuring and inspecting Wi-Fi on the ESP32 serial peer; the example firmware now stores credentials in NVS and enters framed serial mode without printing startup text
+- Added pino structured logging at `pi.log` beside the executable, with debug and trace levels, error cause chains, provider request IDs, serial request/frame diagnostics, and ESP32 WiFi command results; deleting the log recreates it on the next entry
 - Added `compat.supportsStrictMode` for `google-generative-ai` and `google-vertex` models in `models.json`, so Gemini 3+ models served under IDs without the version can use strict tools ([#12321](https://github.com/earendil-works/pi/issues/12321))
+
+### Changed
+
+- Provider HTTP and SSE traces now use pino and share the `traceId` of the serial transaction; the standalone `pi-response-api.jsonl` trace file was removed
 
 ### Fixed
 
 - Fixed `/scan` reporting `No Wi-Fi networks found.` after the configured network disconnected; the serial peer now pauses reconnection while scanning, retries failed scans, and reports scan failures separately
-- Fixed provider API tracing producing no output for non-Responses providers such as DeepSeek: traces now wrap the unified provider fetch path and record HTTP requests, response status, SSE events, and tool calls to `pi-response-api.jsonl`
 - Fixed Pi selecting the OpenAI Codex WebSocket transport: OpenAI Codex requests now always use HTTP SSE Responses, and legacy WebSocket transport settings are ignored
 - Fixed sessions with very many entries after the last compaction (about 120k or more) failing to load with `RangeError: Maximum call stack size exceeded` when building the context ([#12154](https://github.com/earendil-works/pi/issues/12154))
 - Fixed `ctx.ui.pasteToEditor()` and `ctx.ui.setEditorText()` not repainting the editor when called outside terminal input handling, such as after an `await` in a command handler ([#12295](https://github.com/earendil-works/pi/issues/12295))

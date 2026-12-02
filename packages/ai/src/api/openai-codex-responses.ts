@@ -40,12 +40,6 @@ import {
 	getResponsesToolSupport,
 	processResponsesStream,
 } from "./openai-responses-shared.ts";
-import {
-	type ResponsesApiTraceTransport,
-	traceResponsesApiRequest,
-	traceResponsesApiResponse,
-	traceResponsesApiStreamEvent,
-} from "./responses-api-trace.ts";
 import { buildBaseOptions } from "./simple-options.ts";
 
 // ============================================================================
@@ -428,13 +422,6 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						httpTimeoutMs !== undefined && httpTimeoutMs > 0 ? AbortSignal.timeout(httpTimeoutMs) : undefined;
 					const combinedSignal = combineAbortSignals([options?.signal, headerTimeoutSignal]);
 					try {
-						traceResponsesApiRequest(model, options?.env, {
-							method: "POST",
-							transport: "http-sse",
-							url: resolveCodexUrl(model.baseUrl),
-							attempt: attempt + 1,
-							body,
-						});
 						response = await (options?.fetch ?? globalThis.fetch)(resolveCodexUrl(model.baseUrl), {
 							method: "POST",
 							headers: sseHeaders,
@@ -449,10 +436,6 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 					} finally {
 						combinedSignal.cleanup();
 					}
-					traceResponsesApiResponse(model, options?.env, {
-						status: response.status,
-						contentType: response.headers.get("content-type"),
-					});
 					await options?.onResponse?.(
 						{ status: response.status, headers: headersToRecord(response.headers) },
 						model,
@@ -731,14 +714,7 @@ async function processStream(
 	options?: OpenAICodexResponsesOptions,
 ): Promise<void> {
 	await processResponsesStream(
-		mapCodexEvents(
-			parseSSE(response, options?.signal),
-			output,
-			model,
-			options?.onProviderStreamEvent,
-			"http-sse",
-			options?.env,
-		),
+		mapCodexEvents(parseSSE(response, options?.signal), output, model, options?.onProviderStreamEvent),
 		output,
 		stream,
 		model,
@@ -817,11 +793,8 @@ async function* mapCodexEvents(
 	output: AssistantMessage,
 	model: Model<"openai-codex-responses">,
 	onProviderStreamEvent: StreamOptions["onProviderStreamEvent"] | undefined,
-	traceTransport: ResponsesApiTraceTransport,
-	traceEnv: StreamOptions["env"],
 ): AsyncGenerator<ResponseStreamEvent> {
 	for await (const event of events) {
-		traceResponsesApiStreamEvent(model, event as unknown as ResponseStreamEvent, traceTransport, traceEnv);
 		try {
 			await onProviderStreamEvent?.(event, model);
 		} catch (error) {
@@ -1624,8 +1597,6 @@ async function processWebSocketStream(
 					output,
 					model,
 					options?.onProviderStreamEvent,
-					"websocket",
-					options?.env,
 				),
 				onStart,
 			),

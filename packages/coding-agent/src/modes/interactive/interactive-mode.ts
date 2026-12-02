@@ -64,6 +64,7 @@ import {
 	getAuthPath,
 	getDebugLogPath,
 	getDocsPath,
+	getLogFilePath,
 	VERSION,
 } from "../../config.ts";
 import { type AgentSession, type AgentSessionEvent, parseSkillBlock } from "../../core/agent-session.ts";
@@ -96,6 +97,7 @@ import type {
 import { FooterDataProvider, type ReadonlyFooterDataProvider } from "../../core/footer-data-provider.ts";
 import { configureHttpDispatcher, formatHttpIdleTimeoutMs } from "../../core/http-dispatcher.ts";
 import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.ts";
+import { getLogger, logFatal } from "../../core/logging.ts";
 import { createCompactionSummaryMessage, createCustomMessage } from "../../core/messages.ts";
 import {
 	defaultModelPerProvider,
@@ -2310,6 +2312,12 @@ export class InteractiveMode {
 	}
 
 	private async handleFatalRuntimeError(prefix: string, error: unknown): Promise<never> {
+		logFatal(getLogger(), "interactive.fatal_runtime_error", error, {
+			prefix,
+			sessionId: this.session.sessionId,
+			sessionFile: this.session.sessionFile,
+			cwd: this.session.sessionManager.getCwd(),
+		});
 		const message = error instanceof Error ? error.message : String(error);
 		this.showError(`${prefix}: ${message}`);
 		const extensionHint = this.getCrashExtensionHint(error);
@@ -4633,6 +4641,11 @@ export class InteractiveMode {
 		try {
 			this.ui.stop();
 		} catch {}
+		logFatal(getLogger(), "interactive.uncaught_exception", error, {
+			sessionId: this.session.sessionId,
+			sessionFile: this.session.sessionFile,
+			cwd: this.session.sessionManager.getCwd(),
+		});
 		console.error(`${APP_NAME} exiting due to uncaughtException:`);
 		console.error(error);
 		const extensionHint = this.getCrashExtensionHint(error);
@@ -7265,6 +7278,7 @@ export class InteractiveMode {
 		const debugLogPath = getDebugLogPath();
 		const debugData = [
 			`Debug output at ${new Date().toISOString()}`,
+			`Structured log: ${getLogFilePath()}`,
 			`Terminal: ${width}x${height}`,
 			`Total lines: ${allLines.length}`,
 			"",

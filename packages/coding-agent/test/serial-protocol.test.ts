@@ -51,4 +51,25 @@ describe("serial protocol", () => {
 		encoded[2] ^= 1;
 		expect(new SerialFrameDecoder().push(encoded)).toEqual([]);
 	});
+
+	it("reports why a corrupt frame was dropped", () => {
+		const errors: unknown[] = [];
+		const encoded = encodeSerialFrame({
+			kind: SerialFrameKind.ResponseData,
+			requestId: 9,
+			sequence: 4,
+			data: Uint8Array.from([1, 2, 3]),
+		});
+		encoded[9] ^= 1;
+
+		expect(new SerialFrameDecoder({ onError: (error) => errors.push(error) }).push(encoded)).toEqual([]);
+		expect(errors).toEqual([
+			expect.objectContaining({
+				reason: "checksum_mismatch",
+				frameKind: SerialFrameKind.ResponseData,
+				requestId: 9,
+				sequence: 4,
+			}),
+		]);
+	});
 });

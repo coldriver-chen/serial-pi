@@ -31,7 +31,6 @@ import {
 	getResponsesToolSupport,
 	processResponsesStream,
 } from "./openai-responses-shared.ts";
-import { traceResponsesApiRequest, traceResponsesApiResponse } from "./responses-api-trace.ts";
 import { buildBaseOptions, resolveSamplingParams } from "./simple-options.ts";
 
 const OPENAI_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
@@ -220,32 +219,18 @@ export const stream: StreamFunction<"openai-responses", OpenAIResponsesOptions> 
 				maxRetries: 0,
 			};
 			const { data: openaiStream, response } = await retryProviderRequest(
-				() => {
-					traceResponsesApiRequest(model, options?.env, {
-						method: "POST",
-						transport: "http-sse",
-						url: `${model.baseUrl.replace(/\/+$/, "")}/responses`,
-						body: params,
-					});
-					return client.responses.create(params, requestOptions).withResponse();
-				},
+				() => client.responses.create(params, requestOptions).withResponse(),
 				{
 					maxRetries: options?.maxRetries,
 					maxRetryDelayMs: options?.maxRetryDelayMs,
 					signal: options?.signal,
 				},
 			);
-			traceResponsesApiResponse(model, options?.env, {
-				status: response.status,
-				contentType: response.headers.get("content-type"),
-			});
 			await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 			stream.push({ type: "start", partial: output });
 
 			await processResponsesStream(openaiStream, output, stream, model, {
 				onProviderStreamEvent: options?.onProviderStreamEvent,
-				traceEnv: options?.env,
-				traceTransport: "http-sse",
 				serviceTier: options?.serviceTier,
 				grammarToolInputProperties,
 				applyServiceTierPricing: (usage, serviceTier) => applyServiceTierPricing(usage, serviceTier, model),

@@ -71,9 +71,23 @@ const port = new SerialPort({ path, baudRate, autoOpen: false, highWaterMark: CH
 let closing = false;
 let stdoutTail = Promise.resolve();
 
-function fail(error) {
-	const message = error instanceof Error ? error.message : String(error);
-	process.stderr.write(`PI_SERIAL_ERROR ${message}\n`);
+function fail(error, phase) {
+	const detail =
+		error instanceof Error
+			? {
+					name: error.name,
+					message: error.message,
+					stack: error.stack,
+					code: error.code,
+					errno: error.errno,
+					syscall: error.syscall,
+					path: error.path,
+					phase,
+					port: path,
+					baudRate,
+				}
+			: { message: String(error), phase, port: path, baudRate };
+	process.stderr.write(`PI_SERIAL_ERROR ${JSON.stringify(detail)}\n`);
 	void close(1);
 }
 
@@ -110,18 +124,18 @@ async function readResponse() {
 	}
 }
 
-port.on("error", fail);
+port.on("error", (error) => fail(error, "serial_port"));
 port.open((error) => {
 	if (error) {
-		fail(error);
+		fail(error, "serial_port_open");
 		return;
 	}
 	process.stderr.write("PI_SERIAL_READY\n");
 	port.write(request, (writeError) => {
 		if (writeError) {
-			fail(writeError);
+			fail(writeError, "serial_write");
 			return;
 		}
-		void readResponse().catch(fail);
+		void readResponse().catch((readError) => fail(readError, "serial_read"));
 	});
 });
