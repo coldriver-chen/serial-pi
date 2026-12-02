@@ -10,7 +10,7 @@
 
 
 const uint32_t SERIAL_BAUD = 921600;
-const uint32_t SERIAL_RX_BUFFER_BYTES = 16384;
+const uint32_t SERIAL_RX_BUFFER_BYTES = 32768;
 const uint32_t SERIAL_TX_BUFFER_BYTES = 8192;
 
 const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;
@@ -35,7 +35,7 @@ static uint32_t wifiConnectionStartedAt = 0;
 
 
 // Protocol constants shared with packages/coding-agent/src/core/serial-protocol.ts.
-static const uint8_t PROTOCOL_VERSION = 1;
+static const uint8_t PROTOCOL_VERSION = 2;
 static const uint8_t SLIP_END = 0xC0;
 static const uint8_t SLIP_ESC = 0xDB;
 static const uint8_t SLIP_ESC_END = 0xDC;
@@ -48,6 +48,7 @@ static const uint8_t RESPONSE_HEAD = 4;
 static const uint8_t RESPONSE_DATA = 5;
 static const uint8_t RESPONSE_END = 6;
 static const uint8_t ERROR = 7;
+static const uint8_t REQUEST_ACK = 8;
 
 static const size_t HEADER_BYTES = 8;
 static const size_t CRC_BYTES = 2;
@@ -237,7 +238,7 @@ class FrameDecoder {
     }
 
     const uint8_t kind = frame_[1];
-    if (kind < REQUEST_HEAD || kind > ERROR) {
+    if (kind < REQUEST_HEAD || kind > REQUEST_ACK) {
       return;
     }
 
@@ -1429,29 +1430,34 @@ void loop() {
     }
   }
 
+  if (!sendFrame(REQUEST_ACK, headFrame.requestId, headFrame.sequence, nullptr, 0)) {
+    return;
+  }
+
   requestBody.release();
-  bool bodyOk = true;
   while (true) {
     if (!readRequestFrame(responseFrame, headFrame.requestId)) {
       sendError(headFrame.requestId, F("serial frame timeout"));
       return;
     }
     if (responseFrame.kind == REQUEST_DATA) {
-      if (bodyOk && !requestBody.append(responseFrame.data.data(), responseFrame.data.size())) {
-        bodyOk = false;
+      if (!requestBody.append(responseFrame.data.data(), responseFrame.data.size())) {
+        sendError(headFrame.requestId, F("request body exceeds available memory"));
+        requestBody.release();
+        return;
       }
     } else if (responseFrame.kind == REQUEST_END) {
+      if (!sendFrame(REQUEST_ACK, headFrame.requestId, responseFrame.sequence, nullptr, 0)) {
+        return;
+      }
       break;
     } else {
       sendError(headFrame.requestId, F("unexpected frame before request end"));
       return;
     }
-  }
-
-  if (!bodyOk) {
-    sendError(headFrame.requestId, F("request body exceeds available memory"));
-    requestBody.release();
-    return;
+    if (!sendFrame(REQUEST_ACK, headFrame.requestId, responseFrame.sequence, nullptr, 0)) {
+      return;
+    }
   }
 
   handleRequest(headFrame.requestId, headFrame);

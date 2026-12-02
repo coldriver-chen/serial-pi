@@ -1,7 +1,7 @@
 // Binary SLIP framing shared by the Pi serial HTTP transport and its Python peer.
 import { Buffer } from "node:buffer";
 
-export const SERIAL_PROTOCOL_VERSION = 1;
+export const SERIAL_PROTOCOL_VERSION = 2;
 const SLIP_END = 0xc0;
 const SLIP_ESC = 0xdb;
 const SLIP_ESC_END = 0xdc;
@@ -17,6 +17,7 @@ export const SerialFrameKind = {
 	ResponseData: 5,
 	ResponseEnd: 6,
 	Error: 7,
+	RequestAck: 8,
 } as const;
 
 export type SerialFrameKind = (typeof SerialFrameKind)[keyof typeof SerialFrameKind];
@@ -187,7 +188,7 @@ function decodePayload(payload: readonly number[]): DecodeResult {
 }
 
 function isSerialFrameKind(value: number): value is SerialFrameKind {
-	return value >= SerialFrameKind.RequestHead && value <= SerialFrameKind.Error;
+	return value >= SerialFrameKind.RequestHead && value <= SerialFrameKind.RequestAck;
 }
 
 function crc16(data: Uint8Array): number {

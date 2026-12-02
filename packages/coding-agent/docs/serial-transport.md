@@ -9,9 +9,10 @@ On Windows, Pi defaults to `COM110` at 921600 baud. The Python peer in
 
 The Bun-compiled `pi` executable does not load the native `serialport` addon
 directly. For each request, it starts `serial-http-helper.mjs` with the system
-Node.js runtime. The helper owns `serialport`, writes one complete request,
-then streams the peer response to Pi over stdout. This avoids Bun single-file
-builds embedding a build-machine-specific path to the native `.node` file.
+Node.js runtime. The helper owns `serialport`, sends request frames with
+acknowledgement, then streams the peer response to Pi over stdout. This avoids
+Bun single-file builds embedding a build-machine-specific path to the native
+`.node` file.
 
 ## Run
 
@@ -86,17 +87,27 @@ transaction, and parsed SSE events can be matched. If the log file or its
 directory is deleted, the next log entry recreates it.
 
 Set `PI_LOG_LEVEL=debug` for helper lifecycle and parsed Wi-Fi responses.
+Helper diagnostics appear in `serial.helper_stderr` as `PI_SERIAL_DIAGNOSTIC`
+JSON lines. They record port opening, request frame writes, ACK waits and
+receipt, request completion, response head/end, and discarded-frame reasons
+(short frame, version mismatch, checksum mismatch, invalid escape or unknown
+kind). Every 10 seconds, a progress record includes the current phase, request
+ID and sequence, time in that phase, received bytes/frames, buffered bytes, and
+time since the last read. This distinguishes a blocked write, missing ACK,
+invalid incoming data, waiting for the peer response, and blocked stdout.
+These diagnostics contain metadata only, not request or response payloads.
 Set `PI_LOG_LEVEL=trace` to include provider request bodies and every parsed
 SSE event. `PI_LOG_FILE` changes the log path, and `PI_PROVIDER_TRACE=0`
 disables provider payload and SSE logging.
 
 ## Protocol
 
-Each frame is SLIP-delimited and has this binary payload before escaping:
+Protocol version 2 uses SLIP-delimited frames with this binary payload before
+escaping:
 
 | Bytes | Field |
 |-------|-------|
-| 1 | Protocol version, currently `1` |
+| 1 | Protocol version, currently `2` |
 | 1 | Frame kind |
 | 2 | Request ID, unsigned big-endian |
 | 4 | Sequence, unsigned big-endian |
@@ -104,15 +115,19 @@ Each frame is SLIP-delimited and has this binary payload before escaping:
 | 2 | CRC16-CCITT over the preceding bytes |
 
 The frame kinds are request head, request data, request end, response head,
-response data, response end, and error. The request head contains a compact
-JSON object with the HTTP method, URL, and headers. Request and response bodies
-stay raw and are split into 8192-byte data frames.
+response data, response end, error, and request acknowledgement. The request
+head contains a compact JSON object with the HTTP method, URL, and headers.
+Request and response bodies stay raw and are split into 8192-byte data frames.
 
-Each transaction is half duplex: Pi writes all request frames, then reads
-response frames until response end or error. Serial links are reliable and the
-request writer already respects OS backpressure, so per-chunk ACKs would add
-round trips without improving correctness. This also avoids a pending serial
-read competing with the request write in USB virtual-port drivers.
+Pi sends one request frame and waits for the peer to acknowledge that frame
+before sending the next. The peer acknowledges the request head after
+receiving it, each data frame after appending it, and the request end after the
+complete body is accepted. This flow control keeps the ESP32 receive buffer from
+overflowing when a large conversation produces a request larger than the
+buffer. A version mismatch or missing acknowledgement fails the request.
+
+Each transaction is half duplex: Pi receives an acknowledgement for every
+request frame, then reads response frames until response end or error.
 
 SSE responses are forwarded as soon as bytes arrive. Pi creates a normal
 `Response` object from the serial stream, so the existing OpenAI-compatible

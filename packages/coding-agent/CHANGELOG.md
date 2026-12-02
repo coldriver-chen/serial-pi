@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Serial HTTP protocol version 2 requires rebuilding Pi and reflashing the serial peer together; protocol version 1 peers do not acknowledge request frames
+
 ### Added
 
 - Added a framed serial HTTP transport for Windows, defaulting to `COM110`, with a MicroPython-compatible Python peer that performs provider network requests on `COM111`
@@ -15,6 +19,7 @@
 
 ### Fixed
 
+- Fixed DeepSeek requests over serial being truncated when a conversation produced a request body larger than the ESP32 receive buffer; protocol version 2 acknowledges each request frame before sending the next
 - Fixed `/scan` reporting `No Wi-Fi networks found.` after the configured network disconnected; the serial peer now pauses reconnection while scanning, retries failed scans, and reports scan failures separately
 - Fixed Pi selecting the OpenAI Codex WebSocket transport: OpenAI Codex requests now always use HTTP SSE Responses, and legacy WebSocket transport settings are ignored
 - Fixed sessions with very many entries after the last compaction (about 120k or more) failing to load with `RangeError: Maximum call stack size exceeded` when building the context ([#12154](https://github.com/earendil-works/pi/issues/12154))

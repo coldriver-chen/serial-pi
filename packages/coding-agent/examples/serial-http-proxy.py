@@ -20,7 +20,7 @@ except ImportError:
     serial = None
 
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 SLIP_END = 0xC0
 SLIP_ESC = 0xDB
 SLIP_ESC_END = 0xDC
@@ -33,6 +33,7 @@ RESPONSE_HEAD = 4
 RESPONSE_DATA = 5
 RESPONSE_END = 6
 ERROR = 7
+REQUEST_ACK = 8
 
 HEADER_BYTES = 8
 CRC_BYTES = 2
@@ -189,21 +190,24 @@ def run(port, baudrate):
     while True:
         request_id = 0
         try:
-            kind, request_id, _, data = read_next_frame(link, decoder)
+            kind, request_id, sequence, data = read_next_frame(link, decoder)
             if kind != REQUEST_HEAD:
                 continue
             metadata = json.loads(data.decode("utf-8"))
             if not isinstance(metadata, dict) or "method" not in metadata or "url" not in metadata:
                 raise RuntimeError("invalid request metadata")
+            send_frame(link, REQUEST_ACK, request_id, sequence)
             chunks = bytearray()
             while True:
                 kind, sequence, data = read_frame(link, decoder, request_id)
                 if kind == REQUEST_DATA:
                     chunks.extend(data)
                 elif kind == REQUEST_END:
+                    send_frame(link, REQUEST_ACK, request_id, sequence)
                     break
                 else:
                     raise RuntimeError("unexpected frame before request end")
+                send_frame(link, REQUEST_ACK, request_id, sequence)
             handle_request(link, decoder, request_id, metadata, bytes(chunks))
         except KeyboardInterrupt:
             raise

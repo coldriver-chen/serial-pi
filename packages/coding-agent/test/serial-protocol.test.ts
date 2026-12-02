@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	encodeSerialFrame,
+	SERIAL_PROTOCOL_VERSION,
 	type SerialFrame,
 	SerialFrameDecoder,
 	SerialFrameKind,
@@ -39,6 +40,19 @@ describe("serial protocol", () => {
 		];
 		const encoded = Buffer.concat(frames.map(encodeSerialFrame));
 		expect(new SerialFrameDecoder().push(encoded)).toEqual(frames);
+	});
+
+	it("round-trips version 2 request acknowledgements", () => {
+		const frame: SerialFrame = {
+			kind: SerialFrameKind.RequestAck,
+			requestId: 42,
+			sequence: 7,
+			data: new Uint8Array(),
+		};
+		const encoded = encodeSerialFrame(frame);
+
+		expect(SERIAL_PROTOCOL_VERSION).toBe(2);
+		expect(new SerialFrameDecoder().push(encoded)).toEqual([frame]);
 	});
 
 	it("drops frames with a bad checksum", () => {
